@@ -223,9 +223,71 @@ presets:
     - AI Infrastructure
     - Foundation Models
     company_names: []
+  kolkata_bfsi_it_tech_heads:
+    label: "\U0001F1EE\U0001F1F3 Kolkata \xB7 BFSI / IT / SaaS / NBFC \xB7 CIO/CTO/CDO + Company Heads"
+    region:
+    - Kolkata
+    industry_vertical:
+    - BFSI / IT / SaaS
+    role_family:
+    - Technology Leadership
+    - Company Leadership
+    target_count: 200
+    business_model: Any
+    require_target_company: false
+    minimum_confidence: 82
+    minimum_sources: 1
+    locations:
+    - Kolkata
+    roles:
+    - CIO
+    - CTO
+    - CDO
+    - CDIO
+    - VP Engineering
+    - Head of IT
+    - CEO
+    - Managing Director
+    - Founder
+    - Co-founder
+    industries:
+    - BFSI
+    - Banking
+    - NBFC
+    - Financial Services
+    - IT
+    - IT Services
+    - SaaS
+    - Services
+    company_names: []
+  kolkata_cxo_event_invite:
+    label: "\U0001F1EE\U0001F1F3 Kolkata \xB7 All industries \xB7 CXO (CIO/CTO/CDO/CDIO/CMO) — event invites"
+    region:
+    - Kolkata
+    industry_vertical:
+    - All industries
+    role_family:
+    - Technology Leadership
+    - Marketing Leadership
+    target_count: 250
+    business_model: Any
+    require_target_company: false
+    minimum_confidence: 82
+    minimum_sources: 1
+    locations:
+    - Kolkata
+    roles:
+    - CIO
+    - CTO
+    - CDO
+    - CDIO
+    - Chief Digital Officer
+    - CMO
+    industries: []
+    company_names: []
 source_defaults:
   sources:
-  - google_browser
+  - ddgs
   max_queries: 20
   max_results_per_query: 10
   max_pages_per_query: 1

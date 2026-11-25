@@ -68,9 +68,9 @@ with st.form("url_people_form"):
     col_enrich, col_sources, col_head, col_recov = st.columns([1, 1.6, 0.8, 0.8])
     enrich_missing = col_enrich.checkbox("Search web for missing LinkedIn profiles", value=True)
 
-    source_options = ["google_browser", "bing_browser", "duckduckgo_browser", "ddgs"]
+    source_options = ["ddgs", "bing_browser", "duckduckgo_browser", "google_browser"]
     source_labels = {
-        "google_browser": "Google browser",
+        "google_browser": "Google browser (legacy; may reject automation)",
         "bing_browser": "Bing browser",
         "duckduckgo_browser": "DuckDuckGo browser",
         "ddgs": "DDGS library",
@@ -78,7 +78,7 @@ with st.form("url_people_form"):
     sources = col_sources.multiselect(
         "Search sources",
         source_options,
-        default=["google_browser", "ddgs"],
+        default=["ddgs"],
         format_func=lambda v: source_labels[v],
         help="No LinkedIn login and no direct LinkedIn scraping.",
     )

@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-DEFAULT_SOURCE_NAMES = ["google_browser"]
+DEFAULT_SOURCE_NAMES = ["ddgs"]
 
 
 @dataclass(frozen=True)
@@ -48,6 +48,10 @@ class VerifiedLead:
     source: str
     confidence: int
     evidence: str
+    # How strongly the candidate's location matched the request: exact / fuzzy /
+    # region / city_mention / unknown. Lets the verified list stay sortable by
+    # location precision even though near-matches are now accepted.
+    location_tier: str = ""
 
 
 @dataclass(frozen=True)
@@ -59,6 +63,10 @@ class RejectedCandidate:
     reason: str
     source: str
     evidence: str
+    # True when the candidate is worth a manual look (e.g. role matched but the
+    # current location is outside the requested area) rather than plain noise.
+    reviewable: bool = False
+    location_tier: str = ""
 
 
 @dataclass

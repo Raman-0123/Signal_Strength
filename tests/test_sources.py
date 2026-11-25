@@ -10,6 +10,7 @@ from speedy_scraper.sources import (
     _browser_href_resolver,
     _BrowserRuntime,
     _challenge_page,
+    _google_forbidden_page,
     _google_ip_mismatch,
     _parse_search_html,
     _wait_for_manual_challenge,
@@ -80,7 +81,7 @@ def test_ddgs_page_search_uses_yahoo_first_and_forwards_page(monkeypatch):
     assert page.has_next is True
 
 
-def test_ddgs_uses_portable_quoted_role_before_intitle_query(monkeypatch):
+def test_ddgs_relaxes_site_filter_and_title_operator_before_search(monkeypatch):
     calls = []
 
     class PortableQueryDDGS:
@@ -105,7 +106,7 @@ def test_ddgs_uses_portable_quoted_role_before_intitle_query(monkeypatch):
 
     results = source.search(original, max_results=10)
 
-    assert calls == ['site:linkedin.com/in "CIO" "Singapore"']
+    assert calls == ['LinkedIn "CIO" "Singapore"']
     assert [result.href for result in results] == [
         "https://www.linkedin.com/in/brendan-lee/"
     ]
@@ -316,6 +317,16 @@ def test_duckduckgo_challenge_is_detected():
     )
 
 
+def test_plain_google_403_is_not_treated_as_a_captcha():
+    html = """
+    <html><body><b>403.</b> That’s an error. Your client does not have permission
+    to get URL /search from this server.</body></html>
+    """
+
+    assert _google_forbidden_page(html)
+    assert not _challenge_page(html)
+
+
 def test_google_public_ip_mismatch_is_detected_without_waiting_for_captcha():
     html = """
     <html><body>
@@ -420,3 +431,77 @@ def test_google_first_page_submits_query_through_search_box():
     assert page.visited == ["https://www.google.com/?hl=en"]
     assert page.query_box.value == 'site:linkedin.com/in "CTO" Razorpay Bengaluru'
     assert page.query_box.keys == ["Enter"]
+
+
+def test_portable_query_collapses_synonym_groups_and_site_filters():
+    from speedy_scraper.sources import portable_query
+
+    query = 'site:sg.linkedin.com/in "Grab" ("Head of Events" OR "Events Lead") "Singapore" -"jobs"'
+
+    assert portable_query(query) == 'LinkedIn "Grab" "Head of Events" "Singapore" -"jobs"'
+
+
+def test_google_source_takes_randomised_cooldown_breaks():
+    class FakePage:
+        def __init__(self):
+            self.waits = []
+
+        def wait_for_timeout(self, ms):
+            self.waits.append(ms)
+
+    source = build_sources(["google_browser"])[0]
+    source.request_interval_seconds = 0
+    source.request_jitter_seconds = 0
+    source.cooldown_every = (2, 2)
+    source.cooldown_seconds = (50, 50)
+    source._requests_until_cooldown = 2
+    page = FakePage()
+
+    for _ in range(4):
+        source._wait_for_request_slot(page)
+
+    assert len(page.waits) == 1
+    assert page.waits[0] >= 49_000
+
+
+def test_parse_ai_mode_answer_extracts_linked_profiles_and_named_people():
+    from speedy_scraper.sources import ai_mode_reply_text, parse_ai_mode_answer
+
+    text = "\n".join([
+        "AI Mode",
+        "AI Mode reply for profound marketing leaders",
+        "Profound recently announced its APAC headquarters in Singapore.",
+        "Technology & Digital: VP of Engineering, Head of Cloud",
+        "Connection Request Note (Under 300 characters)",
+        "Hannah Hughes – Chief Marketing Officer (Global) | View profile on LinkedIn",
+        "Fiona Erickson – Organic Acquisition Team Lead | View profile",
+        "**Marla Davies**: Head of Content & Customer Advocacy",
+        "Clear Exit Criteria: Define what success looks like.",
+        "AI can make mistakes, so double-check responses",
+        "Jane Sidebar – Head of Marketing at Other Co",
+    ])
+    html = (
+        "<div><ul><li>Dylan Babbs – Co-founder "
+        "<a href='https://www.google.com/url?q=https://www.linkedin.com/in/dylanbabbs/'>"
+        "Dylan Babbs - Co-founder - Profound</a></li></ul></div>"
+    )
+
+    results, people = parse_ai_mode_answer(
+        html, text + "\nDylan Babbs – Co-founder", query="q", source="google_ai_mode"
+    )
+
+    assert [result.href for result in results] == ["https://www.linkedin.com/in/dylanbabbs/"]
+    assert [(person.name, person.title) for person in people] == [
+        ("Hannah Hughes", "Chief Marketing Officer (Global)"),
+        ("Fiona Erickson", "Organic Acquisition Team Lead"),
+        ("Marla Davies", "Head of Content & Customer Advocacy"),
+    ]
+    assert "Jane Sidebar" not in ai_mode_reply_text(text)
+
+
+def test_google_ai_mode_is_a_registered_source():
+    from speedy_scraper.sources import GoogleAiModeSource, build_sources
+
+    (source,) = build_sources(["google_ai_mode"])
+    assert isinstance(source, GoogleAiModeSource)
+    assert source.name == "google_ai_mode"

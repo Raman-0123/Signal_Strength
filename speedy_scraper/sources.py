@@ -6,6 +6,7 @@ import re
 import time
 import urllib.parse
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,12 @@ class SourceError(RuntimeError):
 
 
 GOOGLE_CHALLENGE_SOURCE = "google_browser"
+GOOGLE_AI_MODE_SOURCE = "google_ai_mode"
+GOOGLE_SOURCES = frozenset({GOOGLE_CHALLENGE_SOURCE, GOOGLE_AI_MODE_SOURCE})
+
+
+def _is_google_source(name: str) -> bool:
+    return str(name or "") in GOOGLE_SOURCES
 
 
 class _BrowserRuntime:
@@ -232,14 +239,62 @@ class DdgsSource(SearchSource):
 
 
 def _ddgs_query_variants(query: str) -> list[str]:
-    """Use portable quoted roles before provider-specific title operators."""
+    """Prefer portable public-profile discovery before restrictive syntax.
+
+    DDG's ``site:linkedin.com/in`` interpretation can return zero results even
+    when LinkedIn profiles exist.  The relaxed query uses LinkedIn as a hint;
+    parsed results must still contain a valid public profile URL.
+    """
     portable = re.sub(
         r"\bintitle:(\"[^\"]+\"|[^\s()]+)",
         lambda match: match.group(1),
         query,
         flags=re.IGNORECASE,
     )
-    return list(dict.fromkeys([clean_spaces(portable), clean_spaces(query)]))
+    relaxed = re.sub(
+        r"\bsite:(?:[a-z]{2,3}\.|www\.)?linkedin\.com/(?:in/?\b)?",
+        "LinkedIn",
+        portable,
+        flags=re.IGNORECASE,
+    )
+    return list(
+        dict.fromkeys(
+            value
+            for value in (
+                portable_query(query),
+                clean_spaces(relaxed),
+                clean_spaces(portable),
+                clean_spaces(query),
+            )
+            if value
+        )
+    )
+
+
+def portable_query(query: str) -> str:
+    """Rewrite a Google-grade query for providers with weaker operator support.
+
+    ``site:`` becomes a soft ``LinkedIn`` hint, ``intitle:`` is dropped and each
+    ``("A" OR "B")`` synonym group keeps only its first, canonical term.
+    """
+    value = re.sub(
+        r"\bintitle:(\"[^\"]+\"|[^\s()]+)",
+        lambda match: match.group(1),
+        query,
+        flags=re.IGNORECASE,
+    )
+    value = re.sub(
+        r"\bsite:(?:[a-z]{2,3}\.|www\.)?linkedin\.com/(?:in/?\b)?",
+        "LinkedIn",
+        value,
+        flags=re.IGNORECASE,
+    )
+    value = re.sub(
+        r"\((\"[^\"]+\"|[^\s()]+)(?:\s+OR\s+(?:\"[^\"]+\"|[^\s()]+))+\)",
+        lambda match: match.group(1),
+        value,
+    )
+    return clean_spaces(value)
 
 
 class BrowserSearchSource(SearchSource):
@@ -255,6 +310,9 @@ class BrowserSearchSource(SearchSource):
         browser_channel: str | None = None,
         request_interval_seconds: float = 0,
         request_jitter_seconds: float = 0,
+        cooldown_every: tuple[int, int] | None = None,
+        cooldown_seconds: tuple[float, float] = (0, 0),
+        portable_queries: bool = False,
     ):
         self.name = name
         self.search_url = search_url
@@ -265,6 +323,13 @@ class BrowserSearchSource(SearchSource):
         self.browser_channel = browser_channel
         self.request_interval_seconds = max(0.0, request_interval_seconds)
         self.request_jitter_seconds = max(0.0, request_jitter_seconds)
+        # Pause for a longer, randomised break after every N requests (N itself
+        # randomised). Sustained evenly spaced traffic is what search engines
+        # most readily flag, more so than any single request.
+        self.cooldown_every = cooldown_every
+        self.cooldown_seconds = cooldown_seconds
+        self.portable_queries = portable_queries
+        self._requests_until_cooldown = self._next_cooldown_budget()
         self._context: Any = None
         self._page: Any = None
         self._headless: bool | None = None
@@ -292,7 +357,8 @@ class BrowserSearchSource(SearchSource):
             raise SourceError(self._disabled_reason, disable_source=True, challenge=True)
         page_number = max(1, int(page))
         page_size = min(10, max(1, int(max_results)))
-        encoded = urllib.parse.quote_plus(query)
+        provider_query = portable_query(query) if self.portable_queries else query
+        encoded = urllib.parse.quote_plus(provider_query)
         url = self.search_url.format(
             query=encoded,
             page=page_number,
@@ -303,7 +369,7 @@ class BrowserSearchSource(SearchSource):
         try:
             page_obj = self._ensure_page(headless)
             self._wait_for_request_slot(page_obj)
-            self._navigate(page_obj, url=url, query=query, page=page_number)
+            self._navigate(page_obj, url=url, query=provider_query, page=page_number)
             selector = ", ".join(self.result_selectors)
             try:
                 page_obj.locator(selector).first.wait_for(
@@ -324,7 +390,14 @@ class BrowserSearchSource(SearchSource):
             result_selectors=self.result_selectors,
             href_resolver=_browser_href_resolver(page_obj, source=self.name),
         )
-        if not results and self.name == GOOGLE_CHALLENGE_SOURCE and _google_ip_mismatch(html):
+        if not results and _is_google_source(self.name) and _google_forbidden_page(html):
+            self._disabled_reason = (
+                "Google denied this automated search request (HTTP 403); "
+                "the Google browser provider has been disabled for this job"
+            )
+            self.close()
+            raise SourceError(self._disabled_reason, disable_source=True)
+        if not results and _is_google_source(self.name) and _google_ip_mismatch(html):
             self._disabled_reason = (
                 "Google challenge detected because the public IP changed during the session; "
                 "disable VPN, proxy, or Private Relay and retry after the network is stable"
@@ -438,7 +511,7 @@ class BrowserSearchSource(SearchSource):
         return self._page
 
     def _navigate(self, page_obj: Any, *, url: str, query: str, page: int) -> None:
-        if self.name != GOOGLE_CHALLENGE_SOURCE or page > 1:
+        if not _is_google_source(self.name) or page > 1:
             page_obj.goto(url, wait_until="domcontentloaded", timeout=45000)
             return
 
@@ -460,9 +533,12 @@ class BrowserSearchSource(SearchSource):
         query_box.fill("")
         type_query = getattr(query_box, "press_sequentially", None)
         if callable(type_query):
-            type_query(query, delay=20)
+            type_query(query, delay=random.randint(45, 110))
         else:
             query_box.fill(query)
+        wait_for_timeout = getattr(page_obj, "wait_for_timeout", None)
+        if callable(wait_for_timeout):
+            wait_for_timeout(random.randint(300, 900))
         pre_nav_url = str(page_obj.url or "")
         query_box.press("Enter")
         try:
@@ -505,10 +581,20 @@ class BrowserSearchSource(SearchSource):
                 0,
                 self.request_jitter_seconds,
             )
+            if self._requests_until_cooldown is not None:
+                self._requests_until_cooldown -= 1
+                if self._requests_until_cooldown <= 0:
+                    target_interval += random.uniform(*self.cooldown_seconds)
+                    self._requests_until_cooldown = self._next_cooldown_budget()
             remaining = target_interval - (time.monotonic() - self._last_request_started_at)
             if remaining > 0:
                 page_obj.wait_for_timeout(int(remaining * 1000))
         self._last_request_started_at = time.monotonic()
+
+    def _next_cooldown_budget(self) -> int | None:
+        if not self.cooldown_every:
+            return None
+        return random.randint(*self.cooldown_every)
 
     def close(self) -> None:
         for resource in (self._page, self._context):
@@ -522,6 +608,289 @@ class BrowserSearchSource(SearchSource):
         self._headless = None
 
 
+GOOGLE_SEARCH_URL = (
+    "https://www.google.com/search?q={query}&start={start}&num={page_size}"
+    "&filter=0&hl=en&pws=0&tbs=li:1&nfpr=1"
+)
+GOOGLE_RESULT_SELECTORS = ("div.MjjYud", "div.tF2Cxc", "div.g")
+GOOGLE_AI_MODE_URL = "https://www.google.com/search?udm=50&hl=en&q={query}"
+AI_MODE_MAX_WAIT_SECONDS = 35
+_AI_MODE_READY_MARKER = "ai mode response is ready"
+_AI_MODE_REPLY_START = re.compile(r"^AI Mode reply for\b.*$", re.IGNORECASE | re.MULTILINE)
+_AI_MODE_REPLY_END = re.compile(
+    r"^(?:AI can make mistakes|AI responses may include mistakes|Skip to previous prompt)\b",
+    re.IGNORECASE | re.MULTILINE,
+)
+_PERSON_NAME = r"(?P<name>[A-Z][A-Za-z'’.\-]+(?:\s+[A-Z][A-Za-z'’.\-]*){1,3})"
+_PERSON_LINE_PATTERNS = (
+    re.compile(rf"^{_PERSON_NAME}\s*\((?P<title>[^)]{{3,120}})\)"),
+    re.compile(rf"^{_PERSON_NAME}\s*(?:[–—:]|\s-\s|,)\s*(?P<title>.{{3,160}})$"),
+)
+_ROLE_HINT = re.compile(
+    r"\b(?:chief|officer|head|director|vp|svp|evp|vice president|president|"
+    r"founder|co-founder|cofounder|ceo|cmo|cto|coo|cro|cfo|gm|general manager|"
+    r"country manager|managing director|lead|leader|manager|partner|marketing|"
+    r"events?|growth|partnerships?|gtm|go-to-market|brand|sales|community)\b",
+    re.IGNORECASE,
+)
+# Capitalised words AI Mode uses for headings and category labels that would
+# otherwise look like "Firstname Lastname: Title" lines.
+_NON_NAME_WORDS = {
+    "about", "account", "accounts", "advertising", "ai", "apac", "asia", "brand",
+    "business", "c-suite", "chief", "clear", "company", "connection", "content",
+    "customer", "decision", "demand", "digital", "director", "directors", "events",
+    "executive", "executives", "exit", "field", "finance", "follow", "follow-up",
+    "functional", "global", "go-to-market", "growth", "gtm", "head", "heads",
+    "key", "leader", "leaders", "leadership", "line", "linkedin", "local", "low",
+    "makers", "managing", "mapping", "marketing", "note", "operations", "pacific",
+    "partnerships", "people", "product", "regional", "request", "revenue", "role",
+    "roles", "sales", "senior", "singapore", "strategy", "team", "technology",
+    "the", "time", "time-boxed", "tip", "vp", "who", "why", "current", "job",
+    "title", "name", "profile", "url", "position", "location", "office", "status",
+    "notes", "contact", "email", "focus", "area", "responsibilities", "overview",
+}
+
+
+@dataclass(frozen=True)
+class AiModePerson:
+    """A person named in an AI Mode answer without a LinkedIn link."""
+
+    name: str
+    title: str
+    context: str
+
+
+class GoogleAiModeSource(BrowserSearchSource):
+    """Ask Google AI Mode a natural-language question and harvest named people.
+
+    ``site:`` queries fall through to a normal Google results page in the same
+    browser session, which the company POC job uses to resolve a named person
+    to their LinkedIn profile URL.
+    """
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(
+            name=GOOGLE_AI_MODE_SOURCE,
+            search_url=GOOGLE_SEARCH_URL,
+            result_selectors=GOOGLE_RESULT_SELECTORS,
+            **kwargs,
+        )
+        self.ai_mode_url = GOOGLE_AI_MODE_URL
+        self.last_unlinked_people: list[AiModePerson] = []
+
+    def _navigate(self, page_obj: Any, *, url: str, query: str, page: int) -> None:
+        # Typing into the box on an AI Mode page would ask AI Mode again, so
+        # profile lookups load the classic results URL directly.
+        page_obj.goto(url, wait_until="domcontentloaded", timeout=45000)
+        self._accept_google_consent(page_obj)
+
+    def pop_unlinked_people(self) -> list[AiModePerson]:
+        people, self.last_unlinked_people = self.last_unlinked_people, []
+        return people
+
+    def search_page(
+        self,
+        query: str,
+        *,
+        page: int,
+        max_results: int,
+        headless: bool = True,
+    ) -> SearchPage:
+        if _is_operator_query(query):
+            return super().search_page(
+                query, page=page, max_results=max_results, headless=headless
+            )
+        self.last_unlinked_people = []
+        if page > 1:
+            return SearchPage(results=[], page=page, has_next=False)
+        if self._disabled_reason:
+            raise SourceError(self._disabled_reason, disable_source=True, challenge=True)
+        url = self.ai_mode_url.format(query=urllib.parse.quote_plus(query))
+        try:
+            page_obj = self._ensure_page(headless)
+            self._wait_for_request_slot(page_obj)
+            page_obj.goto(url, wait_until="domcontentloaded", timeout=45000)
+            self._accept_google_consent(page_obj)
+            html, text = _wait_for_ai_mode_answer(page_obj)
+        except Exception as exc:  # pragma: no cover - browser/network dependent
+            self.close()
+            raise SourceError(f"{self.name} browser search failed: {exc}") from exc
+        if _google_forbidden_page(html):
+            self._disabled_reason = (
+                "Google denied this automated AI Mode request (HTTP 403); "
+                "the Google AI Mode provider has been disabled for this job"
+            )
+            self.close()
+            raise SourceError(self._disabled_reason, disable_source=True)
+        if _challenge_page(html) and not headless and self.manual_challenge_seconds:
+            if self.challenge_callback is not None:
+                try:
+                    self.challenge_callback(self.name, query, 1, self.manual_challenge_seconds)
+                except Exception:
+                    pass
+            try:
+                _wait_for_manual_challenge(page_obj, self.manual_challenge_seconds)
+                html, text = _wait_for_ai_mode_answer(page_obj)
+            except SourceError as exc:
+                self._disabled_reason = str(exc)
+                self.close()
+                raise
+        if _challenge_page(html):
+            self._disabled_reason = f"{self.name} challenge detected; retry from the saved Google page"
+            self.close()
+            raise SourceError(self._disabled_reason, disable_source=True, challenge=True)
+        results, people = parse_ai_mode_answer(
+            html,
+            text,
+            query=query,
+            source=self.name,
+            max_results=max_results,
+            href_resolver=_browser_href_resolver(page_obj, source=self.name),
+        )
+        self.last_unlinked_people = people
+        return SearchPage(results=results, page=1, has_next=False)
+
+
+def _is_operator_query(query: str) -> bool:
+    return bool(re.search(r"\bsite:\S", str(query or ""), re.IGNORECASE))
+
+
+def _wait_for_ai_mode_answer(page_obj: Any) -> tuple[str, str]:
+    """Poll until the streamed AI Mode answer stops changing."""
+    deadline = time.monotonic() + AI_MODE_MAX_WAIT_SECONDS
+    last_text = ""
+    stable_polls = 0
+    while time.monotonic() < deadline:
+        page_obj.wait_for_timeout(1000)
+        try:
+            text = str(page_obj.evaluate("document.body ? document.body.innerText : ''") or "")
+        except Exception:
+            text = ""
+        stable_polls = stable_polls + 1 if text and text == last_text else 0
+        last_text = text
+        lowered = text.lower()
+        if _AI_MODE_READY_MARKER in lowered and stable_polls >= 1:
+            break
+        if stable_polls >= 3:
+            break
+        if _challenge_page_text(lowered):
+            break
+    return _safe_page_content(page_obj), last_text
+
+
+def _challenge_page_text(lowered: str) -> bool:
+    return any(
+        marker in lowered
+        for marker in ("unusual traffic", "recaptcha", "verify you are human", "automated queries")
+    )
+
+
+def ai_mode_reply_text(text: str) -> str:
+    """Return only the answer body, without the prompt echo or source sidebar."""
+    value = str(text or "")
+    start = _AI_MODE_REPLY_START.search(value)
+    if start:
+        value = value[start.end():]
+    end = _AI_MODE_REPLY_END.search(value)
+    if end:
+        value = value[: end.start()]
+    return value.strip()
+
+
+def parse_ai_mode_answer(
+    html: str,
+    text: str,
+    *,
+    query: str,
+    source: str,
+    max_results: int = 25,
+    href_resolver: Callable[[str], str] | None = None,
+) -> tuple[list[SearchResult], list[AiModePerson]]:
+    """Extract linked LinkedIn profiles and unlinked named people from AI Mode."""
+    soup = BeautifulSoup(html or "", "html.parser")
+    results: list[SearchResult] = []
+    seen_urls: set[str] = set()
+    for anchor in soup.select("a[href]"):
+        href = _unwrap_search_href(str(anchor.get("href", "")))
+        if href_resolver is not None:
+            href = _unwrap_search_href(href_resolver(href))
+        canonical = normalize_linkedin_url(href)
+        if not canonical or canonical in seen_urls:
+            continue
+        seen_urls.add(canonical)
+        container = anchor
+        for parent in anchor.parents:
+            if getattr(parent, "name", "") in {"li", "p", "div"}:
+                container = parent
+                if len(parent.get_text(" ", strip=True)) >= 40:
+                    break
+        context = clean_spaces(container.get_text(" ", strip=True))[:600]
+        title = clean_spaces(anchor.get_text(" ", strip=True)) or context
+        results.append(SearchResult(title=title, body=context, href=href, source=source, query=query))
+        if len(results) >= max_results:
+            break
+
+    reply = ai_mode_reply_text(text or soup.get_text("\n", strip=True))
+    for match in re.finditer(r"(?:https?://)?(?:[a-z]{2,3}\.|www\.)?linkedin\.com/in/[\w\-%]+/?", reply):
+        canonical = normalize_linkedin_url(match.group(0))
+        if not canonical or canonical in seen_urls or len(results) >= max_results:
+            continue
+        seen_urls.add(canonical)
+        line = _line_around(reply, match.start())
+        results.append(SearchResult(title=line, body=line, href=canonical, source=source, query=query))
+
+    linked_names = {normalize_text_key(result.title.split(" - ")[0].split(" – ")[0]) for result in results}
+    people: list[AiModePerson] = []
+    seen_names: set[str] = set()
+    for raw_line in reply.splitlines():
+        person = parse_ai_mode_person_line(raw_line)
+        if person is None:
+            continue
+        key = normalize_text_key(person.name)
+        if key in seen_names or key in linked_names:
+            continue
+        seen_names.add(key)
+        people.append(person)
+    return results, people
+
+
+def parse_ai_mode_person_line(raw_line: str) -> AiModePerson | None:
+    line = str(raw_line or "").replace("**", "")
+    line = clean_spaces(re.sub(r"^\s*(?:[•*·\-–]|\d+[.)])\s*", "", line))
+    if not line or len(line) > 260:
+        return None
+    for pattern in _PERSON_LINE_PATTERNS:
+        match = pattern.match(line)
+        if not match:
+            continue
+        name = clean_spaces(match.group("name")).strip(".,")
+        title = clean_spaces(re.split(r"\s+\|\s+|\s+—\s+(?:View|See)\b", match.group("title"))[0])
+        title = title.strip(" .;:,")
+        if not _looks_like_person_name(name) or not _ROLE_HINT.search(title):
+            return None
+        return AiModePerson(name=name, title=title, context=line)
+    return None
+
+
+def _looks_like_person_name(name: str) -> bool:
+    tokens = name.split()
+    if not 2 <= len(tokens) <= 4:
+        return False
+    if any(token.lower().strip(".,") in _NON_NAME_WORDS for token in tokens):
+        return False
+    return not re.search(r"\d|&|/|@", name)
+
+
+def normalize_text_key(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", str(value or "").lower()).strip()
+
+
+def _line_around(text: str, offset: int) -> str:
+    start = text.rfind("\n", 0, offset) + 1
+    end = text.find("\n", offset)
+    return clean_spaces(text[start: end if end != -1 else len(text)])
+
+
 def build_sources(names: list[str]) -> list[SearchSource]:
     sources: list[SearchSource] = []
     for name in names:
@@ -532,11 +901,8 @@ def build_sources(names: list[str]) -> list[SearchSource]:
             sources.append(
                 BrowserSearchSource(
                     name="google_browser",
-                    search_url=(
-                        "https://www.google.com/search?q={query}&start={start}&num={page_size}"
-                        "&filter=0&hl=en&gl=in&pws=0&tbs=li:1&nfpr=1"
-                    ),
-                    result_selectors=("div.MjjYud", "div.tF2Cxc", "div.g"),
+                    search_url=GOOGLE_SEARCH_URL,
+                    result_selectors=GOOGLE_RESULT_SELECTORS,
                     wait_seconds=2.5,
                     profile_dir=(
                         Path(__file__).resolve().parents[1]
@@ -546,8 +912,30 @@ def build_sources(names: list[str]) -> list[SearchSource]:
                     ),
                     manual_challenge_seconds=0,
                     browser_channel="chrome",
-                    request_interval_seconds=6,
-                    request_jitter_seconds=3,
+                    request_interval_seconds=8,
+                    request_jitter_seconds=7,
+                    cooldown_every=(10, 16),
+                    cooldown_seconds=(45, 120),
+                )
+            )
+        elif key == GOOGLE_AI_MODE_SOURCE:
+            sources.append(
+                GoogleAiModeSource(
+                    wait_seconds=2.5,
+                    # A separate profile: Chrome refuses to open one profile
+                    # directory twice when google_browser runs in the same job.
+                    profile_dir=(
+                        Path(__file__).resolve().parents[1]
+                        / "data"
+                        / "browser_profiles"
+                        / "google-ai-mode-chrome"
+                    ),
+                    manual_challenge_seconds=0,
+                    browser_channel="chrome",
+                    request_interval_seconds=8,
+                    request_jitter_seconds=7,
+                    cooldown_every=(10, 16),
+                    cooldown_seconds=(45, 120),
                 )
             )
         elif key == "bing_browser":
@@ -557,6 +945,8 @@ def build_sources(names: list[str]) -> list[SearchSource]:
                     search_url="https://www.bing.com/search?q={query}&first={first}&count={page_size}",
                     result_selectors=("li.b_algo",),
                     browser_channel="chrome",
+                    request_interval_seconds=4,
+                    request_jitter_seconds=4,
                 )
             )
         elif key == "duckduckgo_browser":
@@ -568,6 +958,9 @@ def build_sources(names: list[str]) -> list[SearchSource]:
                     ),
                     result_selectors=("div.result", "div.results_links", "article"),
                     browser_channel="chrome",
+                    request_interval_seconds=4,
+                    request_jitter_seconds=4,
+                    portable_queries=True,
                 )
             )
         else:
@@ -592,7 +985,7 @@ def configure_google_challenge_wait(
     """Enable the opt-in manual recovery window without changing source factories."""
     timeout = max(0, min(300, int(timeout_seconds)))
     for source in sources:
-        if source.name == GOOGLE_CHALLENGE_SOURCE and hasattr(
+        if _is_google_source(source.name) and hasattr(
             source, "manual_challenge_seconds"
         ):
             source.manual_challenge_seconds = timeout
@@ -715,7 +1108,7 @@ def _browser_href_resolver(
     Those tokens do not contain a client-decodable destination, but Google's
     endpoint returns the public LinkedIn URL in a normal 302 response.
     """
-    if source != GOOGLE_CHALLENGE_SOURCE:
+    if not _is_google_source(source):
         return None
 
     cache: dict[str, str] = {}
@@ -844,6 +1237,15 @@ def _challenge_page(html: str) -> bool:
         "select all squares containing a duck",
     )
     return any(marker in text for marker in markers)
+
+
+def _google_forbidden_page(html: str) -> bool:
+    """Recognize Google's plain 403 page, which has no CAPTCHA to complete."""
+    text = BeautifulSoup(html, "html.parser").get_text(" ", strip=True).lower()
+    return (
+        ("403" in text or "forbidden" in text)
+        and ("does not have permission" in text or "permission to get url" in text)
+    )
 
 
 def _google_ip_mismatch(html: str) -> bool:

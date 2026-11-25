@@ -69,6 +69,7 @@ def test_export_has_verified_lead_columns(tmp_path: Path):
         "Designation",
         "Company",
         "Location",
+        "Location Tier",
         "LinkedIn ID",
         "LinkedIn URL",
         "Source",

@@ -339,7 +339,7 @@ with st.form("public_lead_search", clear_on_submit=False):
     )
 
     source_labels = {
-        "google_browser": "Google browser",
+        "google_browser": "Google browser (legacy; may reject automation)",
         "ddgs": "DDGS metasearch",
         "duckduckgo_browser": "DuckDuckGo browser",
         "bing_browser": "Bing browser",
@@ -347,9 +347,12 @@ with st.form("public_lead_search", clear_on_submit=False):
     search_sources = st.multiselect(
         "Public search engines",
         options=list(source_labels),
-        default=["google_browser", "ddgs"],
+        default=["ddgs"],
         format_func=lambda value: source_labels[value],
-        help="Each selected engine runs independently. Google is no longer added automatically.",
+        help=(
+            "DDGS uses provider-friendly public-web queries and validates returned LinkedIn URLs. "
+            "Google browser is retained only for legacy jobs and can reject automated requests."
+        ),
     )
 
     settings_left, settings_middle, settings_right = st.columns([1, 1, 1.5])
@@ -766,11 +769,32 @@ def job_monitor() -> None:
     else:
         st.caption("Verified leads will appear here while the selected engines search.")
 
+    reviewable_rejections = [item for item in result.rejections if getattr(item, "reviewable", False)]
+    if reviewable_rejections:
+        review_frame = rejections_frame(reviewable_rejections)
+        with st.expander(
+            f"Location review — role matched, current location outside the area ({len(reviewable_rejections)})",
+            expanded=not result.leads,
+        ):
+            st.caption(
+                "These people matched the requested role but their current location is outside the "
+                "requested area. They are kept here for you to review rather than dropped — check the "
+                "Location Tier column."
+            )
+            st.dataframe(review_frame, width="stretch", hide_index=True)
+            st.download_button(
+                "Download location review (CSV)",
+                review_frame.to_csv(index=False).encode("utf-8"),
+                f"Location_Review_{job_dir.name}.csv",
+                "text/csv",
+                width="stretch",
+            )
+
     if result.rejections:
         rejected_frame = rejections_frame(result.rejections)
         with st.expander(
             f"Audit only — rejected search results ({len(result.rejections)})",
-            expanded=not result.leads,
+            expanded=not result.leads and not reviewable_rejections,
         ):
             st.caption(
                 "These rows are not leads. They were found by a search engine but failed the current title, current location, industry, or data-quality checks."

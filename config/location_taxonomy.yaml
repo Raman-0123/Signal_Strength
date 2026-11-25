@@ -10,6 +10,7 @@ locations:
 
   Bengaluru:
     region: India
+    linkedin_subdomain: in
     variants:
       - Bengaluru
       - Bangalore
@@ -21,6 +22,7 @@ locations:
 
   Whitefield:
     region: India
+    linkedin_subdomain: in
     variants:
       - Whitefield
       - Whitefield, Bengaluru
@@ -28,14 +30,18 @@ locations:
 
   Mumbai:
     region: India
+    linkedin_subdomain: in
     variants:
       - Mumbai
       - Mumbai, Maharashtra, India
       - Greater Mumbai Area
       - Mumbai/Maharashtra/India
+      - Bombay
+      - Navi Mumbai
 
   Delhi NCR:
     region: India
+    linkedin_subdomain: in
     variants:
       - Delhi NCR
       - New Delhi
@@ -48,6 +54,7 @@ locations:
 
   Pune:
     region: India
+    linkedin_subdomain: in
     variants:
       - Pune
       - Pune, Maharashtra, India
@@ -55,6 +62,7 @@ locations:
 
   Hyderabad:
     region: India
+    linkedin_subdomain: in
     variants:
       - Hyderabad
       - Hyderabad, Telangana, India
@@ -62,22 +70,50 @@ locations:
 
   Chennai:
     region: India
+    linkedin_subdomain: in
     variants:
       - Chennai
       - Chennai, Tamil Nadu, India
       - Greater Chennai Area
+      - Madras
 
   Kolkata:
     region: India
+    linkedin_subdomain: in
     variants:
       - Kolkata
       - Kolkata, West Bengal, India
       - Greater Kolkata Area
+      - Calcutta
+      - Calcutta, West Bengal, India
+
+  # Chandigarh Tricity: Chandigarh + Mohali (SAS Nagar) + Panchkula, plus the
+  # IT corridors around them. "Panchkula, Haryana, India" is deliberately left
+  # out: its state token would make every Haryana profile (Gurugram etc.) a
+  # "region" match.
+  Chandigarh:
+    region: India
+    linkedin_subdomain: in
+    variants:
+      - Mohali
+      - Mohali district
+      - Panchkula
+      - Zirakpur
+      - Chandigarh, India
+      - Chandigarh, Chandigarh, India
+      - Chandigarh Tricity
+      - Tricity
+      - Mohali, Punjab, India
+      - Sahibzada Ajit Singh Nagar
+      - SAS Nagar
+      - Kharar
+      - Panchkula district
 
   # ── Rest of World ────────────────────────────────────────────────────────────
 
   Singapore:
     region: Rest of World
+    linkedin_subdomain: sg
     variants:
       - Singapore
       - Singapore, Singapore
@@ -86,12 +122,14 @@ locations:
 
   Italy:
     region: Rest of World
+    linkedin_subdomain: it
     variants:
       - Italy
       - Italia
 
   Rome:
     region: Rest of World
+    linkedin_subdomain: it
     variants:
       - Rome
       - Rome, Italy

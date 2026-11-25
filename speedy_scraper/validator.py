@@ -2,16 +2,32 @@ from __future__ import annotations
 
 import re
 
+from rapidfuzz import fuzz
+
 from speedy_scraper.linkedin import linkedin_id, normalize_linkedin_url
 from speedy_scraper.models import RawCandidate, RejectedCandidate, VerifiedLead
 from speedy_scraper.sources import independent_source_families
 from speedy_scraper.taxonomy import (
     canonical_location_from_text,
+    location_state_tokens,
     resolve_location,
     resolve_role,
     role_definition_matches,
 )
 from speedy_scraper.text import any_term_in_text, clean_spaces, normalize_text, term_in_text
+
+# Confidence each location tier contributes. Every *accepted* tier is >= 10 so a
+# role-matched lead (base 60 + role 15 = 75) still clears the default confidence
+# gate (85); the tier column, not the score, carries the precision distinction.
+LOCATION_TIER_WEIGHTS = {
+    "exact": 15,
+    "fuzzy": 13,
+    "region": 12,
+    "city_mention": 11,
+    "unknown": 10,
+    "out": 0,
+}
+_FUZZY_LOCATION_THRESHOLD = 88
 
 _INVALID_NAMES = {
     "new cio",
@@ -56,6 +72,9 @@ _B2B_TERMS = [
 
 _INDUSTRY_EVIDENCE_TERMS = {
     "bfsi": ["BFSI", "banking", "bank", "financial services", "fintech", "insurance"],
+    "banking": ["bank", "banking", "retail banking", "corporate banking", "financial services"],
+    "nbfc": ["NBFC", "non-banking financial", "non banking financial company", "lending", "financial services"],
+    "services": ["services", "consulting", "outsourcing", "BPO", "IT services", "professional services"],
     "gcc": [
         "GCC",
         "global capability center",
@@ -134,12 +153,15 @@ def validate_candidate(
         exclude_terms=exclude_terms or [],
     )
     if reason:
-        return None, _reject(candidate, reason)
-    location = location_match(candidate, locations)
+        tier, _label = location_match_tier(candidate, locations)
+        return None, _reject(
+            candidate, reason, reviewable=(reason == "location"), location_tier=tier
+        )
+    location_tier, location = location_match_tier(candidate, locations)
     if _independent_source_count(candidate.sources_seen or {candidate.source}) < max(
         1, minimum_sources
     ):
-        return None, _reject(candidate, "source_count")
+        return None, _reject(candidate, "source_count", location_tier=location_tier)
     evidence = clean_spaces(f"{candidate.evidence} {company_evidence}")[:1200]
     confidence = confidence_score(
         candidate,
@@ -163,6 +185,7 @@ def validate_candidate(
             source=", ".join(sorted(candidate.sources_seen)) or candidate.source,
             confidence=confidence,
             evidence=evidence,
+            location_tier=location_tier,
         ),
         None,
     )
@@ -274,6 +297,69 @@ def location_match(candidate: RawCandidate, locations: list[str]) -> str:
     return fallback_location
 
 
+def location_match_tier(candidate: RawCandidate, locations: list[str]) -> tuple[str, str]:
+    """Grade the candidate's location against the request.
+
+    Returns ``(tier, label)`` where tier is one of ``exact``, ``fuzzy``,
+    ``region``, ``city_mention``, ``unknown`` or ``out``. Only ``out`` — a known
+    current location in a clearly different place — is a real location rejection;
+    the rest are location-relevant and kept. The authoritative ``Location:`` field
+    is respected so a historical mention never upgrades someone who is currently
+    elsewhere (that is what distinguishes ``region``/``fuzzy`` from ``out``).
+    """
+    if not locations:
+        return "exact", "Not requested"
+    exact = location_match(candidate, locations)
+    if exact:
+        return "exact", exact
+    text = clean_spaces(f"{candidate.title} {candidate.body} {candidate.evidence}")
+    structured = re.search(r"\bLocation\s*:\s*([^·•|\n]{2,90})", text, re.IGNORECASE)
+    if structured:
+        current = clean_spaces(structured.group(1))
+        state = _state_hit(current, locations)
+        if state:
+            return "region", f"Region: {state}"
+        if _fuzzy_location_hit(current, locations):
+            return "fuzzy", f"~{current}"
+        return "out", f"Outside: {current}"
+    # No authoritative current-location field. An unguarded prose match would
+    # already have been returned by location_match (exact), so anything found here
+    # is a weaker, possibly historical signal — kept, but flagged by its tier.
+    state = _state_hit(text, locations)
+    if state:
+        return "region", f"Region: {state}"
+    if _fuzzy_location_hit(candidate.title, locations):
+        return "fuzzy", f"~{clean_spaces(candidate.title)[:60]}"
+    if canonical_location_from_text(text, locations):
+        return "city_mention", "Location mentioned"
+    return "unknown", "Location unknown"
+
+
+def _state_hit(text: str, locations: list[str]) -> str:
+    for location in locations:
+        for state in location_state_tokens(location):
+            if term_in_text(text, state):
+                return state
+    return ""
+
+
+def _fuzzy_location_hit(value: str, locations: list[str]) -> bool:
+    target = normalize_text(value)
+    if len(target) < 4:
+        return False
+    for location in locations:
+        for variant in resolve_location(location).terms:
+            variant_key = normalize_text(variant)
+            if len(variant_key) < 4:
+                continue
+            if (
+                max(fuzz.ratio(target, variant_key), fuzz.token_set_ratio(target, variant_key))
+                >= _FUZZY_LOCATION_THRESHOLD
+            ):
+                return True
+    return False
+
+
 def _first_location_offset(text: str, locations: list[str]) -> int:
     normalized = normalize_text(text)
     offsets = [
@@ -335,7 +421,9 @@ def candidate_filter_reason(
         company_matches(candidate.company, company) for company in company_names
     ):
         return "target_company"
-    if not location_match(candidate, locations):
+    # Only a clearly different *current* location is a location rejection. Near
+    # matches (same state, fuzzy spelling, bare-city mention, unknown) are kept.
+    if location_match_tier(candidate, locations)[0] == "out":
         return "location"
     if not industry_matches(candidate, industries, company_names, company_evidence):
         return "industry_company"
@@ -372,8 +460,9 @@ def confidence_score(
         score += 15
     if company_names and any(company_matches(candidate.company, company) for company in company_names):
         score += 12
-    if locations and location_match(candidate, locations):
-        score += 10
+    if locations:
+        tier, _ = location_match_tier(candidate, locations)
+        score += LOCATION_TIER_WEIGHTS.get(tier, 0)
     if industries and industry_matches(candidate, industries, [], company_evidence):
         score += 8
     if len(candidate.sources_seen) > 1:
@@ -433,7 +522,13 @@ def _clean_identity(candidate: RawCandidate) -> bool:
     return True
 
 
-def _reject(candidate: RawCandidate, reason: str) -> RejectedCandidate:
+def _reject(
+    candidate: RawCandidate,
+    reason: str,
+    *,
+    reviewable: bool = False,
+    location_tier: str = "",
+) -> RejectedCandidate:
     return RejectedCandidate(
         name=clean_spaces(candidate.name),
         designation=clean_spaces(candidate.designation),
@@ -442,6 +537,8 @@ def _reject(candidate: RawCandidate, reason: str) -> RejectedCandidate:
         reason=reason,
         source=", ".join(sorted(candidate.sources_seen)) or candidate.source,
         evidence=clean_spaces(candidate.evidence)[:900],
+        reviewable=reviewable,
+        location_tier=location_tier,
     )
 
 

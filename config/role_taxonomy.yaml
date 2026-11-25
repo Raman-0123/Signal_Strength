@@ -132,6 +132,153 @@ roles:
     query_group: marketing_executive
     role_family: Marketing Leadership
 
+  Head of Brand:
+    synonyms:
+      - Brand Director
+      - Director of Brand
+      - Head of Brand Marketing
+      - Brand Lead
+    function: brand
+    seniority: head
+    query_group: marketing_executive
+    role_family: Marketing Leadership
+
+  Head of Communications:
+    synonyms:
+      - Director of Communications
+      - Head of Corporate Communications
+      - Communications Director
+      - Head of PR
+      - PR Director
+    function: communications
+    seniority: head
+    query_group: marketing_executive
+    role_family: Marketing Leadership
+
+  Head of Field Marketing:
+    synonyms:
+      - Field Marketing Director
+      - Director of Field Marketing
+      - Regional Marketing Director
+      - Head of Regional Marketing
+      - Field Marketing Lead
+    function: field_marketing
+    seniority: head
+    query_group: marketing_executive
+    role_family: Marketing Leadership
+
+  Head of Demand Generation:
+    synonyms:
+      - Director of Demand Generation
+      - Demand Generation Lead
+      - Head of Demand Gen
+      - Demand Generation Director
+    function: demand_generation
+    seniority: head
+    query_group: marketing_executive
+    role_family: Marketing Leadership
+
+  # ══════════════════════════════════════════════════════════════════════════════
+  # EVENTS, PARTNERSHIPS & COMMUNITY
+  # ══════════════════════════════════════════════════════════════════════════════
+
+  Head of Events:
+    synonyms:
+      - Director of Events
+      - Events Director
+      - Events Lead
+      - Head of Event Marketing
+      - Global Head of Events
+    function: events
+    seniority: head
+    query_group: events_partnerships
+    role_family: Events, Partnerships & Community
+
+  Events Manager:
+    synonyms:
+      - Event Manager
+      - Event Marketing Manager
+      - Senior Events Manager
+      - Events Marketing Manager
+    function: events
+    seniority: manager
+    query_group: events_partnerships
+    role_family: Events, Partnerships & Community
+
+  Head of Experiential Marketing:
+    synonyms:
+      - Experiential Marketing Director
+      - Head of Experiential
+      - Head of Brand Experience
+      - Experiential Marketing Lead
+    function: experiential_marketing
+    seniority: head
+    query_group: events_partnerships
+    role_family: Events, Partnerships & Community
+
+  Head of Partnerships:
+    synonyms:
+      - Director of Partnerships
+      - Head of Strategic Partnerships
+      - Partnerships Director
+      - Partnerships Lead
+      - Head of Alliances
+    function: partnerships
+    seniority: head
+    query_group: events_partnerships
+    role_family: Events, Partnerships & Community
+
+  Partnerships Manager:
+    synonyms:
+      - Partnership Manager
+      - Strategic Partnerships Manager
+      - Alliances Manager
+    function: partnerships
+    seniority: manager
+    query_group: events_partnerships
+    role_family: Events, Partnerships & Community
+
+  Head of Sponsorships:
+    synonyms:
+      - Head of Sponsorship
+      - Sponsorship Director
+      - Director of Sponsorships
+      - Sponsorship Lead
+    function: sponsorship
+    seniority: head
+    query_group: events_partnerships
+    role_family: Events, Partnerships & Community
+
+  Sponsorship Manager:
+    synonyms:
+      - Sponsorships Manager
+      - Partnerships and Sponsorships Manager
+    function: sponsorship
+    seniority: manager
+    query_group: events_partnerships
+    role_family: Events, Partnerships & Community
+
+  Head of Community:
+    synonyms:
+      - Director of Community
+      - Community Lead
+      - Head of Community and Events
+      - Head of Ecosystem
+      - Ecosystem Lead
+    function: community
+    seniority: head
+    query_group: events_partnerships
+    role_family: Events, Partnerships & Community
+
+  Community Manager:
+    synonyms:
+      - Senior Community Manager
+      - Community and Events Manager
+    function: community
+    seniority: manager
+    query_group: events_partnerships
+    role_family: Events, Partnerships & Community
+
   # ══════════════════════════════════════════════════════════════════════════════
   # REVENUE & SALES LEADERSHIP
   # ══════════════════════════════════════════════════════════════════════════════
@@ -362,6 +509,52 @@ roles:
     query_group: talent_acquisition
     role_family: People & HR
 
+  Talent Acquisition Manager:
+    synonyms:
+      - TA Manager
+      - Manager Talent Acquisition
+      - Manager - Talent Acquisition
+      - Senior Manager Talent Acquisition
+      - AVP Talent Acquisition
+      - Recruitment Manager
+      - Recruiting Manager
+      - Hiring Manager - Talent Acquisition
+    function: talent_acquisition
+    seniority: manager
+    query_group: talent_acquisition
+    role_family: People & HR
+
+  IT Recruiter:
+    synonyms:
+      - Technical Recruiter
+      - Tech Recruiter
+      - Senior IT Recruiter
+      - Lead Recruiter
+      - Senior Recruiter
+      - Talent Acquisition Specialist
+      - Talent Acquisition Partner
+      - Talent Acquisition Executive
+      - IT Talent Acquisition
+    function: talent_acquisition
+    seniority: individual
+    query_group: recruiter
+    role_family: People & HR
+
+  HR Manager:
+    synonyms:
+      - Human Resources Manager
+      - HR Business Partner
+      - HRBP
+      - Senior HR Business Partner
+      - HR Generalist
+      - Senior HR Manager
+      - Manager HR
+      - Manager - HR
+    function: human_resources
+    seniority: manager
+    query_group: hr_manager
+    role_family: People & HR
+
   # ══════════════════════════════════════════════════════════════════════════════
   # CUSTOMER SUCCESS & EXPERIENCE
   # ══════════════════════════════════════════════════════════════════════════════
@@ -477,6 +670,41 @@ roles:
     query_group: company_leadership
     role_family: Company Leadership
 
+  Founder:
+    synonyms:
+      - Founding Partner
+      - Founder and Managing Director
+      - Founder & Director
+    function: founder
+    seniority: executive
+    query_group: company_leadership
+    role_family: Company Leadership
+
+  Chief of Staff:
+    synonyms:
+      - Chief of Staff to CEO
+      - Chief of Staff to the CEO
+      - Chief of Staff to the Founder
+    function: chief_of_staff
+    seniority: head
+    query_group: company_leadership
+    role_family: Company Leadership
+
+  Managing Director:
+    synonyms:
+      - MD
+      - Managing Director & CEO
+      - Managing Director and CEO
+      - Country Head
+      - Country Manager
+      - President
+      - President and CEO
+      - Group CEO
+    function: executive
+    seniority: executive
+    query_group: company_leadership
+    role_family: Company Leadership
+
   # ══════════════════════════════════════════════════════════════════════════════
   # GENERIC SENIOR TITLES
   # ══════════════════════════════════════════════════════════════════════════════
@@ -509,3 +737,176 @@ roles:
     seniority: head
     query_group: senior_leader
     role_family: Senior Leadership (Generic)
+
+  # ══════════════════════════════════════════════════════════════════════════════
+  # ACADEMIC & UNIVERSITY LEADERSHIP
+  # College / university POCs: institute heads, registrar, deans, department HODs
+  # (CSE / AI / IT), placements & training, corporate relations and campus IT.
+  # Enter the university/college name in the "Company names" box; these roles are
+  # the designations. CIO / CTO (Technology Leadership) also apply to campuses.
+  # ══════════════════════════════════════════════════════════════════════════════
+
+  Institute Director:
+    synonyms:
+      - Director
+      - Director and Principal
+      - Executive Director
+      - Director General
+      - Officiating Director
+      - Founding Director
+      - Campus Director
+    function: institute_leadership
+    seniority: executive
+    query_group: university_leadership
+    role_family: Academic & University Leadership
+
+  Vice Chancellor:
+    synonyms:
+      - Vice-Chancellor
+      - Pro Vice Chancellor
+      - Pro-Vice-Chancellor
+      - Provost
+    function: institute_leadership
+    seniority: executive
+    query_group: university_leadership
+    role_family: Academic & University Leadership
+
+  Principal:
+    synonyms:
+      - Principal and Director
+      - Officiating Principal
+      - Vice Principal
+    function: institute_leadership
+    seniority: executive
+    query_group: university_leadership
+    role_family: Academic & University Leadership
+
+  Registrar:
+    synonyms:
+      - Deputy Registrar
+      - Additional Registrar
+      - Joint Registrar
+      - Assistant Registrar
+      - Controller of Examinations
+    function: university_administration
+    seniority: head
+    query_group: university_administration
+    role_family: Academic & University Leadership
+
+  Dean:
+    synonyms:
+      - Associate Dean
+      - Dean Student Affairs
+      - Dean of Students
+      - Dean Faculty Affairs
+      - Dean Research and Development
+      - Dean R&D
+      - Dean International Affairs
+    function: university_administration
+    seniority: head
+    query_group: university_administration
+    role_family: Academic & University Leadership
+
+  Dean Academics:
+    synonyms:
+      - Academic Head
+      - Dean Academic Affairs
+      - Dean of Academics
+      - Director Academics
+      - Head of Academics
+      - Controller of Academics
+    function: academics
+    seniority: head
+    query_group: university_administration
+    role_family: Academic & University Leadership
+
+  Head of Placements:
+    synonyms:
+      - Placement Head
+      - Training and Placement Officer
+      - Training & Placement Officer
+      - TPO
+      - Head Training and Placement
+      - Training and Placement Head
+      - Placement Director
+      - Director Placements
+      - Dean Placements
+      - Head Training and Development
+      - Head of Career Services
+    function: placements
+    seniority: head
+    query_group: university_outreach
+    role_family: Academic & University Leadership
+
+  Head of Corporate Relations:
+    synonyms:
+      - Corporate Relations Head
+      - Director Corporate Relations
+      - Head Industry Relations
+      - Industry Relations Head
+      - Head Corporate and Industry Relations
+      - Corporate Relations Officer
+      - Head Institutional Relations
+    function: corporate_relations
+    seniority: head
+    query_group: university_outreach
+    role_family: Academic & University Leadership
+
+  HOD Computer Science:
+    synonyms:
+      - HOD CSE
+      - Head of Computer Science
+      - Head Computer Science and Engineering
+      - HOD Computer Science and Engineering
+      - Professor and Head Computer Science
+      - Professor and Head CSE
+      - Dean CSE
+      - Head CSE
+    function: academic_department
+    seniority: head
+    query_group: university_departments
+    role_family: Academic & University Leadership
+
+  HOD Artificial Intelligence:
+    synonyms:
+      - HOD AI
+      - Head of Artificial Intelligence
+      - Head AI and ML
+      - Head AIML
+      - HOD AI and ML
+      - HOD Artificial Intelligence and Machine Learning
+      - Professor and Head AI
+      - Dean AI
+      - Director AI
+    function: academic_department
+    seniority: head
+    query_group: university_departments
+    role_family: Academic & University Leadership
+
+  HOD Information Technology:
+    synonyms:
+      - HOD IT
+      - Head of Information Technology Department
+      - Professor and Head Information Technology
+      - Head IT Department
+      - Dean IT
+    function: academic_department
+    seniority: head
+    query_group: university_departments
+    role_family: Academic & University Leadership
+
+  Head of IT:
+    synonyms:
+      - IT Head
+      - Head Information Technology
+      - IT Manager
+      - Manager IT
+      - Head Computer Centre
+      - Head of Computer Centre
+      - Head IT Infrastructure
+      - Head of IT Services
+      - System Administrator
+    function: information_technology
+    seniority: head
+    query_group: university_it
+    role_family: Academic & University Leadership

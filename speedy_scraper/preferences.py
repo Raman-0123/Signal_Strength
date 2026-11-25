@@ -11,6 +11,8 @@ POC_RESULT_COLUMNS = (
     "Company",
     "LinkedIn ID",
     "LinkedIn URL",
+    "Location",
+    "Location Match",
     "Source",
     "Confidence",
     "Match Evidence",

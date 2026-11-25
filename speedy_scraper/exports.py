@@ -12,6 +12,7 @@ LEAD_COLUMNS = [
     "Designation",
     "Company",
     "Location",
+    "Location Tier",
     "LinkedIn ID",
     "LinkedIn URL",
     "Source",
@@ -25,6 +26,8 @@ REJECTION_COLUMNS = [
     "Company",
     "LinkedIn URL",
     "Reason",
+    "Reviewable",
+    "Location Tier",
     "Source",
     "Evidence",
 ]
@@ -38,6 +41,7 @@ def leads_frame(leads: list[VerifiedLead]) -> pd.DataFrame:
                 "Designation": lead.designation,
                 "Company": lead.company,
                 "Location": lead.location,
+                "Location Tier": lead.location_tier,
                 "LinkedIn ID": lead.linkedin_id,
                 "LinkedIn URL": lead.linkedin_url,
                 "Source": lead.source,
@@ -59,6 +63,8 @@ def rejections_frame(rejections: list[RejectedCandidate]) -> pd.DataFrame:
                 "Company": item.company,
                 "LinkedIn URL": item.linkedin_url,
                 "Reason": item.reason,
+                "Reviewable": item.reviewable,
+                "Location Tier": item.location_tier,
                 "Source": item.source,
                 "Evidence": item.evidence,
             }

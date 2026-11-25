@@ -20,6 +20,7 @@ from speedy_scraper.background_jobs import (
     write_json,
 )
 from speedy_scraper.company_pocs import (
+    DEFAULT_AI_MODE_TEMPLATES,
     company_poc_rejection_is_reviewable,
     company_poc_review_frame,
     company_pocs_frame,
@@ -67,7 +68,12 @@ st.markdown(
 with st.form("company_poc_form"):
     left, mid, right = st.columns(3)
     companies_text = left.text_area(
-        "Company names — one per line", "", height=180
+        "Company / university names — one per line", "", height=180
+    )
+    left.caption(
+        "Works for universities & colleges too — enter the institution name here and pick "
+        "academic designations (Registrar, Dean, HOD CSE/AI/IT, Placements, Corporate "
+        "Relations, CIO/CTO) on the right."
     )
     designations = mid.multiselect(
         "Senior/current designations",
@@ -78,6 +84,12 @@ with st.form("company_poc_form"):
             "Only a candidate's current LinkedIn title is accepted. Related selected roles "
             "are grouped into one focused search per company to reduce irrelevant results."
         ),
+    )
+    custom_designations_text = mid.text_area(
+        "Custom designations — one per line",
+        placeholder="e.g. Head of Growth APAC\nRegional Partnerships Lead",
+        height=90,
+        help="Added on top of the selected roles above. Used by both site: searches and AI Mode validation.",
     )
     locations = right.multiselect(
         "Locations (optional)",
@@ -114,8 +126,34 @@ with st.form("company_poc_form"):
     )
     sources = st.multiselect(
         "Public search sources",
-        ["google_browser", "ddgs", "bing_browser", "duckduckgo_browser"],
-        default=["google_browser", "ddgs"],
+        ["google_ai_mode", "google_browser", "ddgs", "bing_browser", "duckduckgo_browser"],
+        default=["ddgs"] if cloud_runtime else ["google_ai_mode", "google_browser"],
+        help=(
+            "google_ai_mode asks Google AI Mode who holds the role at each company, then "
+            "looks up each named person's LinkedIn profile. The other sources run "
+            "site:linkedin.com/in searches."
+        ),
+    )
+    with st.expander("Google AI Mode prompts", expanded=False):
+        ai_mode_templates_text = st.text_area(
+            "One prompt per line — {company} and {location} are filled in per search",
+            "\n".join(DEFAULT_AI_MODE_TEMPLATES),
+            height=170,
+            help=(
+                "Used only when google_ai_mode is selected. Keep the company in quotes and "
+                "ask for names, titles and LinkedIn URLs: AI Mode reads a bare lowercase "
+                "name like 'profound' as an ordinary word and 'POC' as 'proof of concept'. "
+                "Without a location, the '{location} region' phrase is dropped."
+            ),
+        )
+    strict_location = st.checkbox(
+        "Require exact location match",
+        value=False,
+        help=(
+            "Off: people outside the selected location are kept (lower confidence) and "
+            "labelled in the Location Match column; founders/C-suite elsewhere still count. "
+            "On: only the selected location or an APAC regional role is accepted."
+        ),
     )
     headful = st.checkbox(
         "Show browser windows (local only)",
@@ -126,7 +164,9 @@ with st.form("company_poc_form"):
     manual_google_recovery = st.checkbox(
         "Manual Google recovery (wait up to 180 seconds)",
         value=False,
-        disabled=cloud_runtime or not headful or "google_browser" not in sources,
+        disabled=cloud_runtime
+        or not headful
+        or not {"google_browser", "google_ai_mode"} & set(sources),
         help="Off by default: Google challenges fail fast and the other sources continue.",
     )
     if cloud_runtime:
@@ -202,12 +242,15 @@ def _save_uploads(files, job_dir: Path) -> list[str]:
 
 if start:
     companies = _lines(companies_text)
-    if not companies or not designations:
-        st.error("Enter at least one company and one designation.")
+    # Dropdown selections first, then any typed custom roles; de-duplicated,
+    # order preserved.
+    all_designations = list(dict.fromkeys([*designations, *_lines(custom_designations_text)]))
+    if not companies or not all_designations:
+        st.error("Enter at least one company and one designation (selected or custom).")
     else:
         config = {
             "companies": companies,
-            "designations": designations,
+            "designations": all_designations,
             "locations": locations,
             "target_count": int(target_count),
             "query_passes": int(query_passes),
@@ -218,6 +261,8 @@ if start:
             "retry_attempts": int(retry_attempts),
             "include_terms": _lines(include_terms_text),
             "exclude_terms": _lines(exclude_terms_text),
+            "ai_mode_templates": _lines(ai_mode_templates_text),
+            "strict_location": bool(strict_location),
             "existing_files": [],
         }
         job_dir = create_job("company_pocs", config).resolve()

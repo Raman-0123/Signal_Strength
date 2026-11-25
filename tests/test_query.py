@@ -10,7 +10,9 @@ def test_queries_keep_every_selected_filter_class_and_cover_all_industries():
     assert all("Bengaluru" in query or "Bangalore" in query for query in queries)
     assert any(not any(industry in query for industry in config.industries) for query in queries)
     assert all(any(industry in query for query in queries) for industry in config.industries)
-    assert not any("-jobs" in query or "-hiring" in query for query in queries)
+    # Default page-type excludes are appended; hiring/recruiter are deliberately kept.
+    assert all("-jobs" in query for query in queries)
+    assert not any("-hiring" in query or "-recruiter" in query for query in queries)
     assert config.company_names == []
 
 
@@ -32,6 +34,7 @@ def test_queries_expand_taxonomies_quote_phrases_and_use_all_filter_classes():
     assert any('"Digital Payments"' in query for query in queries)
     assert any("B2B" in query for query in queries)
     assert all(query.startswith("site:linkedin.com/in ") for query in queries)
+    assert all("site:linkedin.com/in" in query for query in queries)
 
 
 def test_strict_company_queries_never_drop_company_or_prompt_modifiers():
@@ -52,8 +55,8 @@ def test_strict_company_queries_never_drop_company_or_prompt_modifiers():
     assert len(queries) >= 2
     assert all('"Example Money"' in query for query in queries)
     assert all("enterprise" in query and "-former" in query for query in queries)
-    assert all("intitle:" in query for query in queries)
-    assert any('intitle:"VP Marketing"' in query for query in queries)
+    assert all("intitle:" not in query for query in queries)
+    assert any('"VP Marketing"' in query for query in queries)
 
 
 def test_strict_cio_queries_anchor_role_to_result_title():
@@ -68,11 +71,11 @@ def test_strict_cio_queries_anchor_role_to_result_title():
     queries = build_queries(config)
 
     assert queries
-    assert all("intitle:" in query for query in queries)
+    assert all("intitle:" not in query for query in queries)
     assert all("Singapore" in query for query in queries)
-    assert any('intitle:"CIO"' in query for query in queries)
-    assert any('intitle:"Chief Information Officer"' in query for query in queries)
-    assert not any(" OR intitle:" in query for query in queries)
+    assert any("CIO" in query for query in queries)
+    assert any('"Chief Information Officer"' in query for query in queries)
+    assert not any(" OR " in query for query in queries)
 
 
 def test_generic_roles_do_not_create_broad_queries_beside_specific_roles():

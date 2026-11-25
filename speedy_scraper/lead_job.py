@@ -1038,6 +1038,7 @@ def _verified_lead_from_data(
         source=str(value.get("source") or ""),
         confidence=int(value.get("confidence") or 0),
         evidence=str(value.get("evidence") or ""),
+        location_tier=str(value.get("location_tier") or ""),
     )
 
 
@@ -1057,6 +1058,8 @@ def _rejection_from_data(
         reason=str(value.get("reason") or ""),
         source=str(value.get("source") or ""),
         evidence=str(value.get("evidence") or ""),
+        reviewable=bool(value.get("reviewable") or False),
+        location_tier=str(value.get("location_tier") or ""),
     )
 
 

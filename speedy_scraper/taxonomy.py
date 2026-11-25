@@ -43,6 +43,8 @@ class RoleDefinition:
 class LocationDefinition:
     key: str
     variants: tuple[str, ...]
+    linkedin_subdomain: str = ""
+    region: str = ""
 
     @property
     def terms(self) -> list[str]:
@@ -76,6 +78,8 @@ def load_location_taxonomy(
         definitions[str(key)] = LocationDefinition(
             key=str(key),
             variants=tuple(_strings(item.get("variants"))),
+            linkedin_subdomain=clean_spaces(str(item.get("linkedin_subdomain") or "")).lower(),
+            region=clean_spaces(str(item.get("region") or "")),
         )
     return definitions
 
@@ -174,6 +178,32 @@ def canonical_location_from_text(text: str, requested_locations: list[str]) -> s
         if any(term_in_text(text, variant) for variant in definition.terms):
             return definition.key
     return ""
+
+
+# Country/region words that appear as the last component of "City, State, Country"
+# variants and must not be mistaken for a state when deriving the region tier.
+_LOCATION_COUNTRY_STOP = {"india", "singapore", "italy", "usa", "uk", "united states"}
+
+
+def location_variant_terms(location: str) -> list[str]:
+    """All spelling forms for a location (key + variants), for fuzzy/query use."""
+    return resolve_location(location).terms
+
+
+def location_state_tokens(location: str) -> set[str]:
+    """State/region tokens derived from the ``City, State, Country`` variant form.
+
+    e.g. ``Kolkata`` → ``{"West Bengal"}``. Enables a same-state ("region") match
+    for nearby towns (Howrah, Salt Lake) without new taxonomy data. City-states
+    such as Singapore yield no token and therefore never match by region.
+    """
+    tokens: set[str] = set()
+    for variant in resolve_location(location).terms:
+        parts = [part.strip() for part in variant.split(",")]
+        if len(parts) >= 3 and parts[1]:
+            if normalize_text(parts[1]) not in _LOCATION_COUNTRY_STOP:
+                tokens.add(parts[1])
+    return tokens
 
 
 def role_definition_matches(designation: str, requested_role: str) -> int:

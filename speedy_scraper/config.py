@@ -21,7 +21,10 @@ def load_catalog(path: Path | str = CATALOG_PATH) -> dict[str, Any]:
 
 def config_from_mapping(value: dict[str, Any], *, catalog: dict[str, Any] | None = None) -> ScrapeConfig:
     catalog = catalog or load_catalog()
-    preset_name = str(value.get("preset") or catalog.get("default_preset") or "").strip()
+    # Only merge a preset the caller names explicitly. Falling back to the
+    # catalog's default_preset silently injected its locations/industries (e.g.
+    # Bengaluru · FinTech) into any job that omitted those keys.
+    preset_name = str(value.get("preset") or "").strip()
     preset = dict((catalog.get("presets") or {}).get(preset_name, {}))
     source_defaults = dict(catalog.get("source_defaults") or {})
     merged = {**source_defaults, **preset, **value}

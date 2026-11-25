@@ -33,6 +33,7 @@ from speedy_scraper.email_campaigns import (
     events_frame,
     pause_campaign,
     recipient_context,
+    recipient_link_clicks,
     recipients_frame,
     render_template,
     resume_campaign,
@@ -408,6 +409,26 @@ def _schedule(session, campaign: Campaign) -> None:
         '<div class="ec-note ec-warning"><strong>No campaign-size cap.</strong> Gmail provider quota still applies. Quota-delayed recipients remain queued for a later eligible window.</div>',
         unsafe_allow_html=True,
     )
+    _warmup_cfg = (campaign.configuration or {}).get("warmup") or {}
+    warmup_enabled = st.checkbox(
+        "Warm up sending volume (recommended for new accounts)",
+        value=bool(_warmup_cfg.get("enabled")),
+        help="Send fewer on day one and ramp up each sending day until the daily target. Protects deliverability.",
+    )
+    warm_left, warm_right = st.columns(2)
+    warmup_start = warm_left.number_input(
+        "Day-one volume",
+        min_value=1,
+        value=int(_warmup_cfg.get("start") or 20),
+        disabled=not warmup_enabled,
+    )
+    warmup_increment = warm_right.number_input(
+        "Daily increase",
+        min_value=0,
+        value=int(_warmup_cfg.get("increment") if _warmup_cfg.get("increment") is not None else 10),
+        disabled=not warmup_enabled,
+        help="How many more emails are allowed each subsequent sending day, up to the daily target.",
+    )
     confirmed = st.checkbox(
         "I reviewed the recipients, content, schedule, sender identity, and unsubscribe footer",
         key=f"schedule_confirm_{campaign.id}",
@@ -434,6 +455,9 @@ def _schedule(session, campaign: Campaign) -> None:
                     interval_min_minutes=int(interval_min),
                     interval_max_minutes=int(interval_max),
                     daily_target=int(daily_target),
+                    warmup_enabled=bool(warmup_enabled),
+                    warmup_start=int(warmup_start),
+                    warmup_increment=int(warmup_increment),
                 ),
                 public_api_url=os.environ.get("PUBLIC_API_URL", "http://127.0.0.1:8000"),
             )
@@ -489,7 +513,33 @@ def _monitor(session, campaign: Campaign) -> None:
 
     recipients = recipients_frame(session, campaign.id)
     events = events_frame(session, campaign.id)
-    recipient_tab, activity_tab, export_tab = st.tabs(["Recipients", "Activity ledger", "Exports"])
+    link_clicks = recipient_link_clicks(session, campaign.id)
+    recipient_tab, tracking_tab, activity_tab, export_tab = st.tabs(
+        ["Recipients", "Tracking", "Activity ledger", "Exports"]
+    )
+    with tracking_tab:
+        if recipients.empty:
+            st.info("No recipients are stored in this campaign.")
+        else:
+            st.caption(
+                "Per-recipient engagement. Opens are **estimated** — mail clients can block or "
+                "prefetch the tracking pixel. Repeat opens increase the open count."
+            )
+            engagement = recipients.assign(
+                Opened=recipients["Open Count"].fillna(0).astype(int) > 0,
+                Clicked=recipients["Click Count"].fillna(0).astype(int) > 0,
+            )[
+                [
+                    "Email", "Status", "Opened", "Open Count", "Last Opened At",
+                    "Clicked", "Click Count", "Last Clicked At", "Replied At",
+                ]
+            ]
+            st.dataframe(engagement, hide_index=True, width="stretch")
+            st.markdown("**Which links were clicked**")
+            if link_clicks.empty:
+                st.caption("No link clicks recorded yet.")
+            else:
+                st.dataframe(link_clicks, hide_index=True, width="stretch")
     with recipient_tab:
         if recipients.empty:
             st.info("No recipients are stored in this campaign.")
@@ -555,6 +605,13 @@ def _monitor(session, campaign: Campaign) -> None:
             "Download activity CSV",
             events.to_csv(index=False).encode("utf-8-sig"),
             f"{campaign.name}_events.csv",
+            "text/csv",
+            width="stretch",
+        )
+        st.download_button(
+            "Download link clicks CSV",
+            link_clicks.to_csv(index=False).encode("utf-8-sig"),
+            f"{campaign.name}_link_clicks.csv",
             "text/csv",
             width="stretch",
         )

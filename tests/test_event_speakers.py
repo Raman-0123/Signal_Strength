@@ -176,12 +176,10 @@ def test_speaker_queries_start_with_company_and_designation_scoped_profile_searc
 
     queries = speaker_queries(speaker)
 
-    assert queries[0].startswith('site:linkedin.com/in "Asha Rao" "Razorpay"')
-    assert '"Chief Technology Officer"' in queries[0]
-    assert '"India"' in queries[0]
-    assert '-site:linkedin.com/company/' in queries[0]
-    assert '-"jobs"' in queries[0]
-    assert '-"recruiter"' in queries[0]
+    assert queries[0].startswith('LinkedIn "Asha Rao" "Razorpay"')
+    assert any('"Chief Technology Officer"' in query for query in queries)
+    assert any('"India"' in query for query in queries)
+    assert all("site:linkedin.com/in" not in query for query in queries)
 
 
 def test_chooses_confident_public_search_match():

@@ -73,6 +73,19 @@ class CampaignSchedule:
     interval_min_minutes: int = 4
     interval_max_minutes: int = 12
     daily_target: int = 100
+    # Deliverability warmup: cap the first sending day at ``warmup_start`` and
+    # raise the cap by ``warmup_increment`` each subsequent sending day until it
+    # reaches ``daily_target``. Disabled by default so existing plans are unchanged.
+    warmup_enabled: bool = False
+    warmup_start: int = 20
+    warmup_increment: int = 10
+
+    def effective_daily_cap(self, day_index: int) -> int:
+        """Return the send cap for the Nth (0-based) active sending day."""
+        if not self.warmup_enabled:
+            return self.daily_target
+        ramped = self.warmup_start + max(0, day_index) * self.warmup_increment
+        return max(1, min(self.daily_target, ramped))
 
     def validate(self) -> None:
         try:
@@ -93,6 +106,11 @@ class CampaignSchedule:
             raise ValueError("Maximum interval cannot be lower than the minimum")
         if self.daily_target < 1:
             raise ValueError("Daily target must be at least one; campaign size is unrestricted")
+        if self.warmup_enabled:
+            if self.warmup_start < 1:
+                raise ValueError("Warmup starting volume must be at least one")
+            if self.warmup_increment < 0:
+                raise ValueError("Warmup daily increase cannot be negative")
 
 
 def sanitize_template_key(value: object) -> str:
@@ -392,6 +410,15 @@ def schedule_campaign(
     campaign.interval_min_minutes = schedule.interval_min_minutes
     campaign.interval_max_minutes = schedule.interval_max_minutes
     campaign.daily_target = schedule.daily_target
+    # JSON columns only persist on reassignment, so build a fresh dict.
+    campaign.configuration = {
+        **(campaign.configuration or {}),
+        "warmup": {
+            "enabled": schedule.warmup_enabled,
+            "start": schedule.warmup_start,
+            "increment": schedule.warmup_increment,
+        },
+    }
     if was_draft:
         session.query(CampaignLink).filter(
             CampaignLink.recipient_id.in_([recipient.id for recipient in recipients])
@@ -438,15 +465,18 @@ def strategic_send_slots(
     generator = random.Random(hashlib.sha256(seed.encode()).digest())
     slots: list[datetime] = []
     active_date: date | None = None
+    day_index = -1
     sent_today = 0
     for _ in range(count):
         cursor = _align_to_window(cursor, schedule)
         if active_date != cursor.date():
             active_date = cursor.date()
+            day_index += 1
             sent_today = 0
-        if sent_today >= schedule.daily_target:
+        if sent_today >= schedule.effective_daily_cap(day_index):
             cursor = _next_business_day(cursor, schedule)
             active_date = cursor.date()
+            day_index += 1
             sent_today = 0
         slots.append(cursor.astimezone(UTC))
         sent_today += 1
@@ -551,6 +581,7 @@ def classify_response(
 
 
 def campaign_schedule(campaign: Campaign) -> CampaignSchedule:
+    warmup = (campaign.configuration or {}).get("warmup") or {}
     return CampaignSchedule(
         timezone=campaign.timezone,
         allowed_weekdays=tuple(campaign.allowed_weekdays),
@@ -559,6 +590,9 @@ def campaign_schedule(campaign: Campaign) -> CampaignSchedule:
         interval_min_minutes=campaign.interval_min_minutes,
         interval_max_minutes=campaign.interval_max_minutes,
         daily_target=campaign.daily_target,
+        warmup_enabled=bool(warmup.get("enabled")),
+        warmup_start=int(warmup.get("start") or 20),
+        warmup_increment=int(warmup.get("increment") if warmup.get("increment") is not None else 10),
     )
 
 
@@ -659,6 +693,56 @@ def events_frame(session: Session, campaign_id: str) -> pd.DataFrame:
     )
 
 
+def recipient_link_clicks(session: Session, campaign_id: str) -> pd.DataFrame:
+    """Per-recipient, per-link click detail (MailSuite-style) from the event ledger.
+
+    Click events already record their destination URL in ``metadata_json``;
+    this aggregates them into one row per recipient + destination with a count
+    and the most recent click time.
+    """
+    events = list(
+        session.scalars(
+            select(MessageEvent)
+            .where(
+                MessageEvent.campaign_id == campaign_id,
+                MessageEvent.event_type == EventType.CLICKED.value,
+            )
+            .order_by(MessageEvent.occurred_at)
+        ).all()
+    )
+    emails = {
+        recipient.id: recipient.email
+        for recipient in session.scalars(
+            select(CampaignRecipient).where(CampaignRecipient.campaign_id == campaign_id)
+        ).all()
+    }
+    tally: dict[tuple[str, str], dict[str, object]] = {}
+    for event in events:
+        destination = str((event.metadata_json or {}).get("destination") or "")
+        key = (event.recipient_id or "", destination)
+        row = tally.setdefault(
+            key,
+            {
+                "Recipient ID": event.recipient_id or "",
+                "Email": emails.get(event.recipient_id or "", ""),
+                "Link": destination,
+                "Clicks": 0,
+                "Last Clicked At": None,
+            },
+        )
+        row["Clicks"] = int(row["Clicks"]) + 1
+        row["Last Clicked At"] = event.occurred_at
+    rows = sorted(
+        tally.values(),
+        key=lambda item: (str(item["Email"]), -int(item["Clicks"])),
+    )
+    for row in rows:
+        row["Last Clicked At"] = _iso(row["Last Clicked At"])
+    return pd.DataFrame(
+        rows, columns=["Recipient ID", "Email", "Link", "Clicks", "Last Clicked At"]
+    )
+
+
 def campaign_history_frame(session: Session) -> pd.DataFrame:
     recipients = list(
         session.scalars(
@@ -728,8 +812,19 @@ def campaign_configuration_frame(campaign: Campaign) -> pd.DataFrame:
             {"Setting": "Daily target", "Value": campaign.daily_target},
             {"Setting": "Sending hours", "Value": f"{campaign.window_start_hour}:00–{campaign.window_end_hour}:00"},
             {"Setting": "Interval minutes", "Value": f"{campaign.interval_min_minutes}–{campaign.interval_max_minutes}"},
+            {"Setting": "Warmup", "Value": _warmup_label(campaign)},
             {"Setting": "Source", "Value": campaign.source_reference},
         ]
+    )
+
+
+def _warmup_label(campaign: Campaign) -> str:
+    warmup = (campaign.configuration or {}).get("warmup") or {}
+    if not warmup.get("enabled"):
+        return "Off (flat daily target)"
+    return (
+        f"Start {warmup.get('start', 20)}/day, +{warmup.get('increment', 10)}/day "
+        f"up to {campaign.daily_target}"
     )
 
 

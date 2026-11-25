@@ -55,7 +55,28 @@ managed Postgres. This is what allows scheduled work to continue after the local
 terminal or laptop is closed. Render free services are intentionally not used for
 the worker.
 
-For local development, copy `.env.example` values into your shell, then run:
+For local development, run everything with one free command:
+
+```bash
+python scripts/run_email_stack.py
+```
+
+This bootstraps `.env` (auto-generating a `TOKEN_ENCRYPTION_KEY`), applies
+migrations, and starts the FastAPI tracking/OAuth server (:8000), the durable
+worker, and the Streamlit UI (:8501) together, shutting them all down on Ctrl+C.
+If [`cloudflared`](https://github.com/cloudflare/cloudflared) is installed
+(`brew install cloudflared`), it also opens a **free** quick tunnel and points
+`PUBLIC_API_URL` at the resulting `https://*.trycloudflare.com` address, so open
+and click tracking work for real recipients at no cost. Pass `--no-tunnel` to
+stay local-only (tracking then only registers opens on this machine). Gmail
+OAuth stays on `http://127.0.0.1:8000`, so register only that localhost redirect
+with Google. Add your `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` to `.env` before
+connecting Gmail.
+
+The quick-tunnel URL changes each run, so it suits active local sending. For
+durable scheduling that continues after your laptop is closed, deploy with a free
+always-on host (e.g. Neon free Postgres as `DATABASE_URL` plus a Fly.io worker),
+using `render.yaml` as the service template. Or start the processes manually:
 
 ```bash
 alembic upgrade head
@@ -63,6 +84,12 @@ uvicorn speedy_scraper.campaign_api:app --reload --port 8000
 python -m speedy_scraper.campaign_worker --poll-seconds 5
 streamlit run app.py
 ```
+
+The campaign scheduler also supports a **warmup ramp** (Schedule tab): start at a
+low daily volume and increase it each sending day up to the daily target, which
+protects deliverability on newer Gmail accounts. The Monitor tab's **Tracking**
+sub-tab shows per-recipient opens (including repeat-open counts) and exactly
+which links each recipient clicked.
 
 Create a Google OAuth web client whose callback is
 `http://127.0.0.1:8000/oauth/gmail/callback` locally and the Render API callback
@@ -158,8 +185,7 @@ To use a YAML job:
 preset: bengaluru_fintech_tech_cx
 target_count: 150
 business_model: Any
-sources: [google_browser, ddgs]
-google_manual_challenge_seconds: 60
+sources: [ddgs]
 require_target_company: true
 minimum_confidence: 85
 minimum_sources: 1

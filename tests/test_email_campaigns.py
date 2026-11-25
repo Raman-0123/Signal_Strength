@@ -531,3 +531,91 @@ def test_oauth_authorization_uses_a_short_lived_persisted_state(
         assert stored is not None
         assert stored.used_at is None
         assert stored.expires_at > datetime.now(UTC).replace(tzinfo=None)
+
+
+# --- Warmup ramp + MailSuite-style link-click dashboard ---
+
+from speedy_scraper.email_campaigns import (  # noqa: E402
+    campaign_schedule,
+    recipient_link_clicks,
+)
+
+
+def test_warmup_ramps_daily_volume_and_never_exceeds_target():
+    start = datetime(2026, 8, 18, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+    schedule = CampaignSchedule(
+        daily_target=100,
+        interval_min_minutes=1,
+        interval_max_minutes=1,
+        warmup_enabled=True,
+        warmup_start=20,
+        warmup_increment=10,
+    )
+
+    slots = strategic_send_slots(start, 400, schedule, seed="warmup")
+
+    zone = ZoneInfo("Asia/Kolkata")
+    per_day: dict = {}
+    for slot in slots:
+        day = slot.astimezone(zone).date()
+        per_day[day] = per_day.get(day, 0) + 1
+    counts = [per_day[day] for day in sorted(per_day)]
+    # Day one capped at 20, then 30, 40 … never above the 100 target.
+    assert counts[0] == 20
+    assert counts[1] == 30
+    assert counts[2] == 40
+    assert max(counts) <= 100
+
+
+def test_warmup_disabled_matches_flat_daily_target():
+    start = datetime(2026, 8, 18, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+    schedule = CampaignSchedule(daily_target=50, interval_min_minutes=1, interval_max_minutes=1)
+
+    flat = strategic_send_slots(start, 200, schedule, seed="x")
+    warm_off = strategic_send_slots(
+        start, 200, CampaignSchedule(
+            daily_target=50, interval_min_minutes=1, interval_max_minutes=1, warmup_enabled=False
+        ), seed="x"
+    )
+
+    assert flat == warm_off
+
+
+def test_schedule_persists_and_reloads_warmup(campaign_db: str):
+    with session_scope() as session:
+        campaign = _draft(session, count=1)
+        _schedule(session, campaign)
+        # _schedule uses a plain CampaignSchedule (warmup off) by default.
+        assert campaign_schedule(campaign).warmup_enabled is False
+        campaign.configuration = {"warmup": {"enabled": True, "start": 5, "increment": 3}}
+        reloaded = campaign_schedule(campaign)
+        assert reloaded.warmup_enabled is True
+        assert reloaded.effective_daily_cap(0) == 5
+        assert reloaded.effective_daily_cap(2) == 11
+
+
+def test_recipient_link_clicks_reports_per_destination_counts(campaign_db: str):
+    from speedy_scraper.campaign_models import EventType, MessageEvent
+
+    with session_scope() as session:
+        campaign = _draft(session, count=1)
+        _schedule(session, campaign)
+        recipient = session.scalar(
+            select(CampaignRecipient).where(CampaignRecipient.campaign_id == campaign.id)
+        )
+        for destination, times in (("https://a.example/x", 2), ("https://b.example/y", 1)):
+            for _ in range(times):
+                session.add(
+                    MessageEvent(
+                        campaign_id=campaign.id,
+                        recipient_id=recipient.id,
+                        event_type=EventType.CLICKED.value,
+                        metadata_json={"destination": destination},
+                    )
+                )
+        session.flush()
+
+        frame = recipient_link_clicks(session, campaign.id)
+        by_link = dict(zip(frame["Link"], frame["Clicks"]))
+        assert by_link == {"https://a.example/x": 2, "https://b.example/y": 1}
+        assert set(frame["Email"]) == {recipient.email}

@@ -184,7 +184,7 @@ class StopAfterFirstPocSearch:
 def test_company_poc_job_uses_company_role_pairs_and_resumes(tmp_path: Path):
     tasks = build_company_poc_tasks(["Razorpay", "PhonePe"], ["CTO"])
     assert len(tasks) == 2
-    assert all("site:linkedin.com/in" in task["query"] for task in tasks)
+    assert all(task["query"].startswith("site:linkedin.com/in ") for task in tasks)
 
     job_dir = create_job(
         "company_pocs",
@@ -231,7 +231,8 @@ def test_company_poc_query_is_company_scoped_and_excludes_directory_noise():
     )[0]
 
     assert '"Example Bank"' in task["query"]
-    assert '(intitle:"VP Marketing" OR intitle:"Vice President Marketing"' in task["query"]
+    assert '"VP Marketing"' in task["query"]
+    assert "intitle:" not in task["query"]
     assert '"Singapore"' in task["query"]
     assert '"payments"' in task["query"]
     assert '-"jobs"' in task["query"]
@@ -245,18 +246,30 @@ def test_company_poc_groups_related_senior_marketing_roles_per_company():
         ["Hyderabad"],
     )
 
-    assert len(tasks) == 2
-    salesforce = next(task for task in tasks if task["company"] == "Salesforce")
-    assert salesforce["designations"].split("||") == [
+    assert len(tasks) == 8
+    salesforce = [task for task in tasks if task["company"] == "Salesforce"]
+    assert {task["designation"] for task in salesforce} == {
         "CMO",
         "Head of Marketing",
         "VP Marketing",
         "Director of Marketing",
-    ]
-    assert 'intitle:"Chief Marketing Officer"' in salesforce["query"]
-    assert 'intitle:"Head of Marketing"' in salesforce["query"]
-    assert 'intitle:"VP Marketing"' in salesforce["query"]
-    assert 'intitle:"Director of Marketing"' in salesforce["query"]
+    }
+    cmo = next(task for task in salesforce if task["designation"] == "CMO")
+    assert '("CMO" OR "Chief Marketing Officer"' in cmo["query"]
+    # Separator-only spellings tokenise identically and only waste query words.
+    head = next(task for task in salesforce if task["designation"] == "Head of Marketing")
+    assert "Head – Marketing" not in head["query"]
+    assert "Head, Marketing" not in head["query"]
+
+
+def test_company_poc_variants_use_linkedin_country_subdomain_for_location():
+    tasks = build_company_poc_tasks(["Grab"], ["Head of Events"], ["Singapore"], query_passes=3)
+
+    assert tasks[0]["query"].startswith('site:linkedin.com/in "Grab" ("Head of Events" OR ')
+    assert '"Singapore"' in tasks[0]["query"]
+    assert tasks[1]["query"].startswith('site:sg.linkedin.com/in "Grab" ')
+    assert '"at Grab"' in tasks[2]["query"]
+    assert all('-"hiring"' not in task["query"] for task in tasks)
 
 
 def test_company_poc_review_queue_keeps_only_same_company_senior_function_matches():
@@ -364,7 +377,31 @@ class WrongLocationSource:
         ]
 
 
-def test_company_poc_job_enforces_location_filter(tmp_path: Path):
+def test_company_poc_job_enforces_location_filter_in_strict_mode(tmp_path: Path):
+    job_dir = create_job(
+        "company_pocs",
+        {
+            "companies": ["Razorpay"],
+            "designations": ["CTO"],
+            "locations": ["Singapore"],
+            "sources": ["fake"],
+            "strict_location": True,
+        },
+        jobs_root=tmp_path,
+    )
+
+    pocs = run_company_poc_job(
+        job_dir,
+        source_builder=lambda _names: [WrongLocationSource()],
+    )
+    _, rejections = load_company_poc_checkpoint(job_dir)
+
+    assert pocs == []
+    assert rejections[0]["Reason"] == "location_mismatch"
+    assert company_poc_review_frame(rejections)["Name"].tolist() == ["Asha Rao"]
+
+
+def test_company_poc_job_treats_location_as_soft_signal_by_default(tmp_path: Path):
     job_dir = create_job(
         "company_pocs",
         {
@@ -380,10 +417,10 @@ def test_company_poc_job_enforces_location_filter(tmp_path: Path):
         job_dir,
         source_builder=lambda _names: [WrongLocationSource()],
     )
-    _, rejections = load_company_poc_checkpoint(job_dir)
 
-    assert pocs == []
-    assert rejections[0]["Reason"] == "location_mismatch"
+    assert [poc.name for poc in pocs] == ["Asha Rao"]
+    assert pocs[0].location == "Mumbai"
+    assert pocs[0].location_match == "Outside Singapore"
 
 
 class BlendedEvidenceSource:
@@ -1032,3 +1069,182 @@ def test_lead_job_classifies_all_collected_candidates_after_target_is_met(tmp_pa
     rejected_csv = Path(status["rejected_csv_path"])
     assert rejected_csv.is_file()
     assert "Bina Shah" in rejected_csv.read_text(encoding="utf-8")
+
+
+# --- Google AI Mode + relaxed matching (job 20261105T095140Z_1da3b4d9 replay) ---
+
+from speedy_scraper.company_pocs import (  # noqa: E402
+    DEFAULT_AI_MODE_TEMPLATES,
+    _match_candidate,
+    build_ai_mode_tasks,
+    render_ai_mode_prompt,
+)
+from speedy_scraper.parser import parse_profile_result  # noqa: E402
+from speedy_scraper.sources import AiModePerson  # noqa: E402
+
+PROFOUND_ROLES = [
+    "VP Marketing", "Head of Marketing", "Director of Marketing", "Head of Field Marketing",
+    "Head of Experiential Marketing", "Co-founder", "CEO", "CMO", "Events Manager",
+    "Head of Events",
+]
+
+
+def _candidate(title: str, body: str, slug: str = "someone"):
+    return parse_profile_result(
+        SearchResult(
+            title=title,
+            body=body,
+            href=f"https://www.linkedin.com/in/{slug}/",
+            source="google_browser",
+            query="q",
+        )
+    )
+
+
+def test_ai_mode_tasks_are_one_prompt_per_company_template_and_location():
+    tasks = build_ai_mode_tasks(["Profound", "Grab"], PROFOUND_ROLES, ["Singapore"])
+
+    assert len(tasks) == 2 * len(DEFAULT_AI_MODE_TEMPLATES)
+    assert all(task["only_source"] == "google_ai_mode" for task in tasks)
+    assert '"Profound"' in tasks[0]["query"]
+    assert "Singapore region" in tasks[0]["query"]
+    assert "{" not in tasks[0]["query"]
+    assert tasks[0]["designations"].split("||") == PROFOUND_ROLES
+
+
+def test_ai_mode_prompt_drops_location_phrase_when_no_location():
+    prompt = render_ai_mode_prompt(DEFAULT_AI_MODE_TEMPLATES[0], "Profound", "")
+    assert "region" not in prompt
+    assert "{location}" not in prompt
+    assert '"Profound"' in prompt
+
+
+def test_us_based_co_founder_is_a_decision_maker_poc():
+    candidate = _candidate(
+        "James Cadwallader - Co-Founder, CEO at Profound | LinkedIn",
+        "Location: New York, New York, United States · Title: Co-Founder, CEO · Company: Profound",
+    )
+    poc, reason = _match_candidate(candidate, "profound", PROFOUND_ROLES, location="Singapore")
+    assert reason == ""
+    assert poc.location_match == "Outside Singapore"
+
+
+def test_gtm_leader_headline_rescues_a_weak_parsed_designation():
+    candidate = _candidate(
+        "Charlie Demuth - GTM Leader @ Profound | LinkedIn",
+        "Location: New York · Title: Manager, Enterprise Sales · Company: Profound",
+    )
+    poc, reason = _match_candidate(candidate, "profound", PROFOUND_ROLES, location="Singapore")
+    assert reason == ""
+    assert poc.designation == "GTM Leader"
+
+
+def test_apac_marketing_leader_counts_as_regional_location_match():
+    candidate = _candidate(
+        "Jane Tan - Head of Marketing, APAC - Profound | LinkedIn",
+        "Location: Sydney, Australia · Title: Head of Marketing, APAC · Company: Profound",
+    )
+    poc, _ = _match_candidate(
+        candidate, "profound", PROFOUND_ROLES, location="Singapore", strict_location=True
+    )
+    assert poc is not None
+    assert poc.location_match == "APAC (regional)"
+
+
+def test_same_company_function_without_seniority_goes_to_review_not_output():
+    candidate = _candidate(
+        "Benjamin Grosse - Applied AI for Marketers @ Profound | LinkedIn",
+        "Location: United States · Title: Partnerships + Growth · Company: Profound",
+    )
+    poc, reason = _match_candidate(candidate, "profound", PROFOUND_ROLES)
+    assert poc is None and reason == "designation_mismatch"
+    frame = company_poc_review_frame(
+        [{
+            "Name": "Benjamin Grosse",
+            "Designation": "Partnerships + Growth",
+            "Company": "Profound",
+            "Requested Company": "profound",
+            "Requested Designation": " / ".join(PROFOUND_ROLES),
+            "Reason": reason,
+        }]
+    )
+    assert frame["Name"].tolist() == ["Benjamin Grosse"]
+
+
+def test_other_companies_with_similar_names_stay_rejected():
+    for title, body in (
+        (
+            "Harris Lim - Head of Marketing | F&B Wholesale Trade | LinkedIn",
+            "Location: Singapore · Title: Head of Marketing · Company: Makoto-Ya Singapore",
+        ),
+        (
+            "Kexin Liu - Founding Managing Partner @ Profound Capital | LinkedIn",
+            "Title: Founding Managing Partner · Company: Profound Capital",
+        ),
+        (
+            "Blake Sitney - Founder and CEO at Profound Networks, LLC | LinkedIn",
+            "Title: Founder and CEO · Company: Profound Networks, LLC",
+        ),
+    ):
+        poc, reason = _match_candidate(_candidate(title, body), "profound", PROFOUND_ROLES)
+        assert poc is None, title
+        assert reason == "company_mismatch", title
+
+
+class FakeAiModeSource:
+    name = "google_ai_mode"
+
+    def __init__(self):
+        self.queries = []
+        self._people = []
+
+    def pop_unlinked_people(self):
+        people, self._people = self._people, []
+        return people
+
+    def search(self, query, *, max_results, headless=True):
+        self.queries.append(query)
+        if query.startswith("site:"):
+            if '"Hannah Hughes"' in query:
+                return [
+                    SearchResult(
+                        title="Hannah Hughes - Chief Marketing Officer - Profound | LinkedIn",
+                        body="Location: New York · Title: CMO · Company: Profound",
+                        href="https://www.linkedin.com/in/hannah-hughes/",
+                        source=self.name,
+                        query=query,
+                    )
+                ]
+            return []
+        self._people = [
+            AiModePerson("Hannah Hughes", "Chief Marketing Officer (Global)", "Hannah Hughes – CMO"),
+            AiModePerson("Marla Davies", "Head of Content & Customer Advocacy", "Marla Davies – Head"),
+        ]
+        return []
+
+
+def test_ai_mode_job_resolves_named_people_to_linkedin_profiles(tmp_path: Path):
+    job_dir = create_job(
+        "company_pocs",
+        {
+            "companies": ["Profound"],
+            "designations": PROFOUND_ROLES,
+            "locations": ["Singapore"],
+            "sources": ["google_ai_mode"],
+            "ai_mode_templates": [DEFAULT_AI_MODE_TEMPLATES[0]],
+        },
+        jobs_root=tmp_path,
+    )
+    fake = FakeAiModeSource()
+
+    pocs = run_company_poc_job(job_dir, source_builder=lambda _names: [fake])
+    _, rejections = load_company_poc_checkpoint(job_dir)
+    status = read_status(job_dir)
+
+    assert [poc.linkedin_url for poc in pocs] == ["https://www.linkedin.com/in/hannah-hughes/"]
+    # site: tasks never run on the AI Mode source; only the prompt + 2 lookups do.
+    assert len(fake.queries) == 3
+    assert status["searches_total"] == 1
+    unresolved = [row for row in rejections if row["Reason"] == "linkedin_not_found"]
+    assert [row["Name"] for row in unresolved] == ["Marla Davies"]
+    assert "Marla Davies" in company_poc_review_frame(rejections)["Name"].tolist()

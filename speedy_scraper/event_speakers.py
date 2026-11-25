@@ -197,7 +197,7 @@ def extract_people_from_url(
             for page_html in all_html_pages:
                 all_people.extend(extract_people_records(page_html, source_url))
             merged = _merge_people_records(all_people)
-            if merged:
+            if len(merged) > len(static_people):
                 return merged
         # If HTTP pagination didn't yield more results, fall back to browser
         rendered_html = render(source_url, headless=browser_headless)
@@ -569,9 +569,10 @@ def enrich_speaker(
 ) -> EventSpeaker:
     results: list[SearchResult] = []
     for query in speaker_queries(speaker, include_terms=include_terms, exclude_terms=exclude_terms):
+        query_results: list[SearchResult] = []
         for source in sources:
             try:
-                results.extend(source.search(query, max_results=10, headless=headless))
+                query_results.extend(source.search(query, max_results=10, headless=headless))
             except SourceError as exc:
                 if on_source_error:
                     _emit(
@@ -581,9 +582,13 @@ def enrich_speaker(
                         message=str(exc),
                     )
                 continue
-        # Keep collecting all query variants. A single result page can contain
-        # a plausible same-name person; ranking the complete candidate pool is
-        # safer than accepting whichever provider answered first.
+        results.extend(query_results)
+        # Query variants are deliberately progressive: start with the strongest
+        # public identity evidence and broaden only when it produces no profile
+        # candidates. This avoids issuing four near-identical provider requests
+        # for every speaker.
+        if query_results:
+            break
     return choose_speaker_match(speaker, results)
 
 
@@ -600,10 +605,9 @@ def speaker_queries(
       2. Name + Designation (fallback when company isn't in the LinkedIn snippet)
       3. Name only (last resort — relies on ranking to disambiguate)
 
-    Each query targets personal profiles via ``site:linkedin.com/in`` and
-    excludes company pages. The exclude list is kept minimal to avoid
-    over-constraining the query, which causes search engines to return zero
-    results for legitimate profiles.
+    Each query uses LinkedIn as a soft result hint rather than a restrictive
+    ``site:`` filter. Returned links are still required to normalize to a
+    public personal LinkedIn URL before they can be selected.
     """
     name_variants = _speaker_name_variants(speaker.name)
     queries: list[str] = []
@@ -611,43 +615,41 @@ def speaker_queries(
         _quote(term) for term in (include_terms or []) if clean_spaces(term)
     )
     # Keep exclusions minimal — long exclude lists cause search engines to
-    # return zero results. The site: constraint already limits to /in/ profiles.
+    # return zero results.
     custom_excludes = [term for term in (exclude_terms or []) if clean_spaces(term)]
     exclude_clause = " ".join(f'-{_quote(term)}' for term in custom_excludes) if custom_excludes else ""
     company_clause = _quote(speaker.company) if speaker.company else ""
-    designation_clause = _quote(speaker.designation) if speaker.designation else ""
     # Use short designation keywords for queries (full designation is often too long)
     short_designation = _short_designation(speaker.designation) if speaker.designation else ""
     short_desig_clause = _quote(short_designation) if short_designation else ""
     country_clause = _quote(speaker.country) if speaker.country else ""
-    # Simpler site constraint — personal profiles only
-    site_clause = "site:linkedin.com/in"
+    profile_hint = "LinkedIn"
 
     for name in name_variants:
         name_clause = _quote(name)
         # Query 1: Name + Company (most effective for disambiguating)
         if company_clause:
             queries.append(
-                f"{site_clause} {name_clause} {company_clause} {include_clause} {exclude_clause}"
+                f"{profile_hint} {name_clause} {company_clause} {include_clause} {exclude_clause}"
             )
         # Query 2: Name + Short designation (when LinkedIn shows title but not company)
         if short_desig_clause and short_desig_clause != company_clause:
             queries.append(
-                f"{site_clause} {name_clause} {short_desig_clause} {include_clause} {exclude_clause}"
+                f"{profile_hint} {name_clause} {short_desig_clause} {include_clause} {exclude_clause}"
             )
         # Query 3: Name + Company + Designation (if both available, for precision)
         if company_clause and short_desig_clause:
             queries.append(
-                f"{site_clause} {name_clause} {company_clause} {short_desig_clause} {include_clause} {exclude_clause}"
+                f"{profile_hint} {name_clause} {company_clause} {short_desig_clause} {include_clause} {exclude_clause}"
             )
         # Query 4: Name only (fallback — relies on ranking)
         queries.append(
-            f"{site_clause} {name_clause} {include_clause} {exclude_clause}"
+            f"{profile_hint} {name_clause} {include_clause} {exclude_clause}"
         )
         # Query 5: Name + Country (if we have location data)
         if country_clause:
             queries.append(
-                f"{site_clause} {name_clause} {country_clause} {include_clause} {exclude_clause}"
+                f"{profile_hint} {name_clause} {country_clause} {include_clause} {exclude_clause}"
             )
     return list(dict.fromkeys(" ".join(query.split()) for query in queries if query.strip()))
 

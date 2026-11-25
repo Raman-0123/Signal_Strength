@@ -2,6 +2,7 @@ from speedy_scraper.models import RawCandidate
 from speedy_scraper.validator import (
     candidate_filter_reason,
     company_matches,
+    location_match_tier,
     role_match_strength,
     role_matches,
     validate_candidate,
@@ -269,7 +270,11 @@ def test_rejects_historical_singapore_when_structured_current_location_differs()
     assert rejection.reason == "location"
 
 
-def test_rejects_unstructured_historical_location_after_dated_role():
+def test_unstructured_city_mention_is_accepted_for_review_as_city_mention():
+    # Policy: a bare-city mention with no authoritative current-location field is
+    # location-relevant, so it is accepted (not dropped) and flagged `city_mention`
+    # for review — unlike an authoritative *different* current location (below),
+    # which is tier `out` and rejected as "location".
     lead, rejection = validate_candidate(
         _candidate(
             name="Adrian Garcia",
@@ -289,9 +294,9 @@ def test_rejects_unstructured_historical_location_after_dated_role():
         existing_urls=set(),
     )
 
-    assert lead is None
-    assert rejection is not None
-    assert rejection.reason == "location"
+    assert rejection is None
+    assert lead is not None
+    assert lead.location_tier == "city_mention"
 
 
 def test_rejects_company_name_misparsed_as_current_role():
@@ -314,3 +319,66 @@ def test_rejects_company_name_misparsed_as_current_role():
     assert lead is None
     assert rejection is not None
     assert rejection.reason == "role"
+
+
+def test_location_tier_region_for_same_state_city():
+    tier, _ = location_match_tier(
+        _candidate(body="Location: Howrah, West Bengal, India · fintech", evidence=""),
+        ["Kolkata"],
+    )
+    assert tier == "region"
+
+
+def test_location_tier_fuzzy_for_near_spelling():
+    tier, _ = location_match_tier(
+        _candidate(body="Location: Kolkatta · fintech", evidence=""),
+        ["Kolkata"],
+    )
+    assert tier == "fuzzy"
+
+
+def test_location_tier_out_for_different_region():
+    tier, _ = location_match_tier(
+        _candidate(body="Location: Pune, Maharashtra, India · fintech", evidence=""),
+        ["Kolkata"],
+    )
+    assert tier == "out"
+
+
+def test_location_tier_unknown_when_no_signal():
+    tier, _ = location_match_tier(
+        _candidate(body="Seasoned leader in technology.", evidence="technology"),
+        ["Kolkata"],
+    )
+    assert tier == "unknown"
+
+
+def test_out_of_region_candidate_is_a_reviewable_location_rejection():
+    lead, rejection = validate_candidate(
+        _candidate(body="Location: Pune, Maharashtra, India · fintech", evidence=""),
+        roles=["CDO", "Chief Data Officer"],
+        locations=["Kolkata"],
+        industries=[],
+        company_names=[],
+        existing_urls=set(),
+    )
+    assert lead is None
+    assert rejection is not None
+    assert rejection.reason == "location"
+    assert rejection.reviewable is True
+    assert rejection.location_tier == "out"
+
+
+def test_region_near_match_is_accepted_and_flagged():
+    lead, rejection = validate_candidate(
+        _candidate(body="Location: Howrah, West Bengal, India · fintech", evidence=""),
+        roles=["CDO", "Chief Data Officer"],
+        locations=["Kolkata"],
+        industries=[],
+        company_names=[],
+        existing_urls=set(),
+        minimum_confidence=85,
+    )
+    assert rejection is None
+    assert lead is not None
+    assert lead.location_tier == "region"

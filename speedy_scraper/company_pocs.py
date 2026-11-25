@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -16,8 +16,8 @@ from speedy_scraper.background_jobs import (
     write_json,
 )
 from speedy_scraper.linkedin import linkedin_id, normalize_linkedin_url
-from speedy_scraper.models import DEFAULT_SOURCE_NAMES
-from speedy_scraper.parser import candidates_from_results
+from speedy_scraper.models import DEFAULT_SOURCE_NAMES, SearchResult
+from speedy_scraper.parser import candidates_from_results, parse_profile_fields
 from speedy_scraper.pipeline import load_existing_people_keys, load_existing_urls
 from speedy_scraper.sources import (
     SearchSource,
@@ -26,7 +26,7 @@ from speedy_scraper.sources import (
     close_sources,
     configure_google_challenge_wait,
 )
-from speedy_scraper.taxonomy import resolve_role
+from speedy_scraper.taxonomy import resolve_location, resolve_role
 from speedy_scraper.text import (
     any_term_in_text,
     clean_spaces,
@@ -38,14 +38,70 @@ from speedy_scraper.validator import (
     company_match_strength,
     company_matches,
     location_match,
+    location_match_tier,
     role_match_strength,
     role_matches,
 )
 
+# Graded location confidence for the POC finder. Here company+role is the primary
+# key and location is a secondary signal, so near/out matches are kept (flagged by
+# their label) rather than dropped — unless strict_location is on, which sends any
+# non-exact (non-APAC) match to the review queue.
+_POC_LOCATION_ADJUSTMENTS = {
+    "exact": 6,
+    "fuzzy": 4,
+    "region": 3,
+    "city_mention": 1,
+    "unknown": -1,
+    "out": -6,
+}
+
 COMPLETED_WITH_WARNINGS = "completed_with_warnings"
 DEFAULT_RETRY_ATTEMPTS = 2
-REVIEWABLE_REASONS = {"designation_mismatch"}
-DEFAULT_QUERY_EXCLUDES = ("jobs", "hiring", "recruiter", "recruitment", "careers")
+REVIEWABLE_REASONS = {"designation_mismatch", "location_mismatch", "linkedin_not_found"}
+AI_MODE_SOURCE = "google_ai_mode"
+MAX_AI_PEOPLE_PER_PROMPT = 8
+# Google AI Mode reads a bare lowercase company name as an ordinary word and
+# "POC" as "proof of concept", so prompts name the company explicitly in quotes
+# and ask for people, titles and profile URLs.
+DEFAULT_AI_MODE_TEMPLATES = (
+    'List the senior marketing leaders and heads of marketing at the company "{company}" '
+    "covering the {location} region, with each person's full name, current job title "
+    "and LinkedIn profile URL",
+    'List the senior events, APAC and partnerships leaders at the company "{company}" '
+    "covering the {location} region, with each person's full name, current job title "
+    "and LinkedIn profile URL",
+    'List the senior decision makers (founders, C-suite, VPs, regional heads) at the '
+    'company "{company}" covering the {location} region, with each person\'s full name, '
+    "current job title and LinkedIn profile URL",
+)
+_LOCATION_PHRASE = re.compile(
+    r"\s*(?:\b(?:in|for|covering|across)\s+)?(?:the\s+)?\{location\}(?:\s+region)?",
+    re.IGNORECASE,
+)
+_DECISION_MAKER = re.compile(
+    r"\b(?:chief\s+\w+\s+officer|ceo|cmo|cto|coo|cro|cfo|cpo|cco|"
+    r"co-?\s?founder|founder|president|managing director|general manager|"
+    r"country manager|country head|regional head|head of apac|apac head)\b",
+    re.IGNORECASE,
+)
+_SENIORITY = re.compile(
+    r"\b(?:chief|svp|evp|vp|vice president|head|director|lead|leader|gm|"
+    r"general manager|country manager|managing director|founder|co-?founder|president)\b",
+    re.IGNORECASE,
+)
+_APAC_TERMS = ("apac", "apj", "asia pacific", "asia-pacific", "southeast asia", "south east asia", "sea region", "asean")
+_APAC_LOCATIONS = {
+    "singapore", "malaysia", "indonesia", "thailand", "vietnam", "philippines",
+    "australia", "new zealand", "hong kong", "japan", "south korea", "korea",
+    "india", "taiwan", "china",
+}
+_AI_TITLE_RE = re.compile(r"AI Mode title:\s*([^·|\n]{2,140})")
+# "hiring" is deliberately absent: many decision-makers carry a #hiring badge or
+# "we're hiring" headline, and profile-only site: filters already drop job posts.
+DEFAULT_QUERY_EXCLUDES = ("jobs", "recruiter", "recruitment", "careers")
+PROFILE_SITE = "site:linkedin.com/in"
+MAX_ROLE_QUERY_TERMS = 4
 TASK_DESIGNATION_SEPARATOR = "||"
 
 
@@ -60,6 +116,8 @@ class CompanyPoc:
     evidence: str
     requested_company: str
     requested_designation: str
+    location: str = ""
+    location_match: str = ""
 
     def as_row(self) -> dict[str, object]:
         return {
@@ -68,6 +126,8 @@ class CompanyPoc:
             "Company": self.company,
             "LinkedIn ID": linkedin_id(self.linkedin_url),
             "LinkedIn URL": self.linkedin_url,
+            "Location": self.location,
+            "Location Match": self.location_match,
             "Source": self.source,
             "Confidence": self.confidence,
             "Match Evidence": self.evidence,
@@ -86,35 +146,25 @@ def build_company_poc_tasks(
 ) -> list[dict[str, str]]:
     base_tasks: list[dict[str, str]] = []
     locs = unique_terms(locations) if locations else [""]
-    designation_groups: dict[str, list[str]] = {}
-    for designation in unique_terms(designations):
-        group = resolve_role(designation).query_group or normalize_text(designation)
-        designation_groups.setdefault(group, []).append(designation)
+    include_clause = " ".join(f'"{_safe_quote(term)}"' for term in unique_terms(include_terms or []))
+    excludes = unique_terms([*DEFAULT_QUERY_EXCLUDES, *(exclude_terms or [])])
+    exclude_clause = " ".join(f'-"{_safe_quote(term)}"' for term in excludes)
     for company in unique_terms(companies):
-        for grouped_designations in designation_groups.values():
+        for designation in unique_terms(designations):
             for loc in locs:
-                role_aliases = unique_terms(
-                    [
-                        alias
-                        for designation in grouped_designations
-                        for alias in _query_role_aliases(designation)
-                    ]
-                )
-                role_clause = _title_role_clause(role_aliases)
+                role_clause = _role_or_clause(designation)
                 loc_clause = f' "{_safe_quote(loc)}"' if loc else ""
-                include_clause = " ".join(f'"{_safe_quote(term)}"' for term in unique_terms(include_terms or []))
-                excludes = unique_terms([*DEFAULT_QUERY_EXCLUDES, *(exclude_terms or [])])
-                exclude_clause = " ".join(f'-"{_safe_quote(term)}"' for term in excludes)
-                designation_label = " / ".join(grouped_designations)
                 base_tasks.append(
                     {
                         "company": company,
-                        "designation": designation_label,
-                        "designations": TASK_DESIGNATION_SEPARATOR.join(grouped_designations),
+                        "designation": designation,
+                        "designations": designation,
                         "location": loc,
                         "role_clause": role_clause,
+                        "include_clause": include_clause,
+                        "exclude_clause": exclude_clause,
                         "query": clean_spaces(
-                            f'site:linkedin.com/in "{_safe_quote(company)}" '
+                            f'{PROFILE_SITE} "{_safe_quote(company)}" '
                             f'{role_clause}{loc_clause} {include_clause} {exclude_clause}'
                         ),
                     }
@@ -136,6 +186,95 @@ def build_company_poc_tasks(
     return tasks
 
 
+def build_ai_mode_tasks(
+    companies: list[str],
+    designations: list[str],
+    locations: list[str] | None = None,
+    templates: list[str] | None = None,
+) -> list[dict[str, str]]:
+    """One natural-language AI Mode prompt per company × template × location.
+
+    The selected designations are carried for validation only; the prompts
+    themselves stay broad so AI Mode can name whoever actually holds the job.
+    """
+    prompts = unique_terms(templates or []) or list(DEFAULT_AI_MODE_TEMPLATES)
+    roles = unique_terms(designations)
+    tasks: list[dict[str, str]] = []
+    for company in unique_terms(companies):
+        for loc in (unique_terms(locations) if locations else [""]):
+            for template in prompts:
+                tasks.append(
+                    {
+                        "company": company,
+                        "designation": " / ".join(roles),
+                        "designations": TASK_DESIGNATION_SEPARATOR.join(roles),
+                        "location": loc,
+                        "role_clause": "",
+                        "query": render_ai_mode_prompt(template, company, loc),
+                        "only_source": AI_MODE_SOURCE,
+                    }
+                )
+    return tasks
+
+
+def render_ai_mode_prompt(template: str, company: str, location: str = "") -> str:
+    text = str(template or "")
+    if not clean_spaces(location):
+        text = _LOCATION_PHRASE.sub("", text)
+    text = text.replace("{company}", clean_spaces(company)).replace(
+        "{location}", clean_spaces(location)
+    )
+    return clean_spaces(text)
+
+
+def _task_applies(task: dict[str, Any], source_name: str) -> bool:
+    """AI Mode prompts go only to AI Mode; ``site:`` queries go everywhere else."""
+    only = str(task.get("only_source") or "")
+    if only:
+        return source_name == only
+    return source_name != AI_MODE_SOURCE
+
+
+def _search_pairs(tasks: list[dict[str, str]], sources: list[SearchSource]) -> list[tuple[int, int]]:
+    return [
+        (task_index, source_index)
+        for task_index, task in enumerate(tasks)
+        for source_index, source in enumerate(sources)
+        if _task_applies(task, source.name)
+    ]
+
+
+def _pairs_completed(pairs: list[tuple[int, int]], task_index: int, source_index: int) -> int:
+    cursor = (task_index, source_index)
+    return sum(1 for pair in pairs if pair < cursor)
+
+
+def _role_or_clause(designation: str) -> str:
+    """OR the designation with its closest taxonomy synonyms in one search.
+
+    Google and Bing honour ``OR`` groups, so one request covers "Head of
+    Marketing", "Marketing Head", etc. instead of one request per spelling.
+    Portable providers collapse the group to its first term (see
+    ``sources.portable_query``); validation still checks every synonym.
+    """
+    terms: list[str] = []
+    seen: set[str] = set()
+    for term in [designation, *resolve_role(designation).terms]:
+        cleaned = _safe_quote(term)
+        key = normalize_text(cleaned)
+        # Skip separator-only variants ("VP -", "Head – Marketing") that search
+        # engines tokenise identically to a spelling already in the group.
+        if not key or key in seen or not re.fullmatch(r"[\w&.'/ -]+", cleaned) or cleaned.endswith("-"):
+            continue
+        seen.add(key)
+        terms.append(cleaned)
+        if len(terms) >= MAX_ROLE_QUERY_TERMS:
+            break
+    if len(terms) == 1:
+        return f'"{terms[0]}"'
+    return "(" + " OR ".join(f'"{term}"' for term in terms) + ")"
+
+
 def _company_query_variants(task: dict[str, str]) -> list[str]:
     """Create distinct high-signal queries for user-selected search depth."""
     base = str(task.get("query") or "").strip()
@@ -143,13 +282,22 @@ def _company_query_variants(task: dict[str, str]) -> list[str]:
     location = _safe_quote(str(task.get("location") or ""))
     if not base:
         return []
+    role_clause = str(task.get("role_clause") or "")
+    filters = f'{task.get("include_clause") or ""} {task.get("exclude_clause") or ""}'
+    loc_clause = f'"{location}"' if location else ""
+    subdomain = resolve_location(location).linkedin_subdomain if location else ""
 
     candidates = [
         base,
-        f'{base} "at {company}"',
-        f'{base} "Company: {company}"',
-        f'{base} "{company}" "{location}"' if location else f'{base} "{company}"',
-        f'{base} "Experience: {company}"',
+        # LinkedIn serves profiles on country subdomains (sg.linkedin.com/in/...),
+        # which is a stronger location signal than a quoted city in the snippet.
+        f'site:{subdomain}.linkedin.com/in "{company}" {role_clause} {filters}'
+        if subdomain
+        else "",
+        f'{PROFILE_SITE} "at {company}" {role_clause} {loc_clause} {filters}',
+        f'{PROFILE_SITE} "Experience: {company}" {role_clause} {loc_clause} {filters}',
+        f'{PROFILE_SITE} "{company}" {role_clause} {filters}' if location else "",
+        f'{PROFILE_SITE} "Company: {company}" {role_clause} {loc_clause} {filters}',
     ]
     return list(dict.fromkeys(" ".join(value.split()) for value in candidates if value.strip()))
 
@@ -165,21 +313,38 @@ def run_company_poc_job(
         raise ValueError("Invalid company POC job config")
     checkpoint_path = path / "checkpoint.json"
     checkpoint = read_json(checkpoint_path, default={})
-    tasks = build_company_poc_tasks(
-        _strings(config.get("companies")), 
+    requested_sources = _strings(config.get("sources")) or list(DEFAULT_SOURCE_NAMES)
+    site_tasks = build_company_poc_tasks(
+        _strings(config.get("companies")),
         _strings(config.get("designations")),
         _strings(config.get("locations")),
         _strings(config.get("include_terms")),
         _strings(config.get("exclude_terms")),
         int(config.get("query_passes") or 1),
     )
+    ai_tasks = (
+        build_ai_mode_tasks(
+            _strings(config.get("companies")),
+            _strings(config.get("designations")),
+            _strings(config.get("locations")),
+            _strings(config.get("ai_mode_templates")),
+        )
+        if AI_MODE_SOURCE in requested_sources and site_tasks
+        else []
+    )
+    # AI Mode prompts run first: they name the people who actually hold the
+    # job, which the strict site: queries frequently miss.
+    tasks = [*ai_tasks, *site_tasks]
     if not tasks:
         raise ValueError("Enter at least one company and one designation")
-    requested_sources = _strings(config.get("sources")) or list(DEFAULT_SOURCE_NAMES)
+    strict_location = bool(config.get("strict_location"))
     sources: list[SearchSource] = configure_google_challenge_wait(
         (source_builder or build_sources)(requested_sources),
         int(config.get("google_manual_challenge_seconds") or 0),
     )
+    pairs = _search_pairs(tasks, sources)
+    resolved_ai_names: set[str] = set()
+    ai_resolver = _pick_ai_resolver(sources)
     target_count = max(1, int(config.get("target_count") or 100))
     max_results = max(1, int(config.get("max_results_per_search") or 20))
     headless = bool(config.get("browser_headless", True))
@@ -247,8 +412,8 @@ def run_company_poc_job(
             task_index,
             len(tasks),
             "POC search running",
-            searches_completed=task_index * len(sources) + source_index,
-            searches_total=len(tasks) * len(sources),
+            searches_completed=_pairs_completed(pairs, task_index, source_index),
+            searches_total=len(pairs),
             provider_outcomes=provider_outcomes,
             retry_count=sum(int(item.get("attempts") or 0) for item in retry_queue),
             failed_searches=len(retry_queue),
@@ -284,7 +449,13 @@ def run_company_poc_job(
 
             task = tasks[task_index]
             source = sources[source_index]
-            searches_completed = task_index * len(sources) + source_index
+            if not _task_applies(task, source.name):
+                source_index += 1
+                if source_index >= len(sources):
+                    source_index = 0
+                    task_index += 1
+                continue
+            searches_completed = _pairs_completed(pairs, task_index, source_index)
             _write_poc_status(
                 path,
                 "running",
@@ -293,7 +464,7 @@ def run_company_poc_job(
                 len(tasks),
                 f"Searching {task['company']} · {task['designation']} · {source.name}",
                 searches_completed=searches_completed,
-                searches_total=len(tasks) * len(sources),
+                searches_total=len(pairs),
                 current_company=task["company"],
                 current_designation=task["designation"],
                 current_source=source.name,
@@ -351,7 +522,26 @@ def run_company_poc_job(
                     result_count=len(results),
                     empty=not results,
                 )
-                if results:
+                resolved, unresolved, resolve_error = _resolve_ai_mode_people(
+                    path,
+                    source,
+                    ai_resolver or source,
+                    task,
+                    resolved_ai_names,
+                    max_results=max_results,
+                    headless=headless,
+                )
+                results = [*results, *resolved]
+                _record_unresolved_people(rejections, unresolved, task, source.name)
+                if resolve_error is not None:
+                    message = f"{source.name}: {resolve_error}"
+                    for bucket in (errors, source_errors):
+                        if message not in bucket:
+                            bucket.append(message)
+                    captcha_required = captcha_required or resolve_error.challenge
+                    if resolve_error.disable_source:
+                        disabled_sources.add(source.name)
+                if results or resolved or unresolved:
                     successful_task_keys.add(task_key)
                     retry_queue = _remove_retry_for_task(retry_queue, task_key)
             except SourceError as exc:
@@ -398,6 +588,7 @@ def run_company_poc_job(
                 seen_people,
                 include_terms=include_terms,
                 exclude_terms=exclude_terms,
+                strict_location=strict_location,
             )
 
             source_index += 1
@@ -423,8 +614,8 @@ def run_company_poc_job(
                 task_index,
                 len(tasks),
                 f"Found {len(pocs)} POCs · completed {task_index}/{len(tasks)} query groups",
-                searches_completed=task_index * len(sources) + source_index,
-                searches_total=len(tasks) * len(sources),
+                searches_completed=_pairs_completed(pairs, task_index, source_index),
+                searches_total=len(pairs),
                 current_company=task["company"],
                 current_designation=task["designation"],
                 current_source=source.name,
@@ -455,6 +646,7 @@ def run_company_poc_job(
             checkpoint_path=checkpoint_path,
             include_terms=include_terms,
             exclude_terms=exclude_terms,
+            strict_location=strict_location,
         )
 
         csv_path, xlsx_path = write_company_poc_exports(
@@ -603,6 +795,7 @@ def _upsert_retry(
             "location": str(task.get("location") or ""),
             "role_clause": str(task.get("role_clause") or ""),
             "query": str(task.get("query") or ""),
+            "only_source": str(task.get("only_source") or ""),
             "failed_source": failed_source,
             "failed_sources": [failed_source],
             "attempted_sources": [failed_source],
@@ -675,6 +868,7 @@ def _consume_results(
     *,
     include_terms: list[str] | None = None,
     exclude_terms: list[str] | None = None,
+    strict_location: bool = False,
 ) -> None:
     rejected_urls = {
         str(item.get("LinkedIn URL") or "")
@@ -693,6 +887,7 @@ def _consume_results(
             location=task.get("location", ""),
             include_terms=include_terms or [],
             exclude_terms=exclude_terms or [],
+            strict_location=strict_location,
         )
         if poc:
             pocs.append(poc)
@@ -718,6 +913,117 @@ def _consume_results(
         )
 
 
+def _pick_ai_resolver(sources: list[SearchSource]) -> SearchSource | None:
+    """Pick a non-AI-Mode source to look up profile URLs for named people.
+
+    Prefer a real Google browser (richest ``site:`` results), then ddgs, then
+    any other provider. Returns ``None`` when only AI Mode is selected, in which
+    case the AI Mode tab itself resolves lookups via a classic results page.
+    """
+    order = {"google_browser": 0, "ddgs": 1, "bing_browser": 2, "duckduckgo_browser": 3}
+    candidates = [source for source in sources if source.name != AI_MODE_SOURCE]
+    if not candidates:
+        return None
+    return min(candidates, key=lambda source: order.get(source.name, 9))
+
+
+def _resolve_ai_mode_people(
+    path: Path,
+    source: SearchSource,
+    resolver: SearchSource,
+    task: dict[str, str],
+    resolved_names: set[str],
+    *,
+    max_results: int,
+    headless: bool,
+) -> tuple[list[SearchResult], list[Any], SourceError | None]:
+    """Find the LinkedIn profile of each person AI Mode named without a link.
+
+    Returns profile results annotated with the AI Mode title, the people whose
+    profile could not be found, and the provider error that stopped the
+    lookups (if any) so the AI answer already collected is never discarded.
+    """
+    pop = getattr(source, "pop_unlinked_people", None)
+    if not callable(pop):
+        return [], [], None
+    people = list(pop() or [])[:MAX_AI_PEOPLE_PER_PROMPT]
+    company = str(task.get("company") or "")
+    resolved: list[SearchResult] = []
+    unresolved: list[Any] = []
+    for index, person in enumerate(people):
+        key = f"{normalize_text(person.name)}|{normalize_text(company)}"
+        if key in resolved_names:
+            continue
+        resolved_names.add(key)
+        query = f'{PROFILE_SITE} "{_safe_quote(person.name)}" "{_safe_quote(company)}"'
+        try:
+            with JobHeartbeat(
+                path,
+                activity=f"Finding LinkedIn profile for {person.name}",
+                current_company=company,
+                current_designation=person.title,
+                current_source=resolver.name,
+            ):
+                hits = resolver.search(query, max_results=min(max_results, 5), headless=headless)
+        except SourceError as exc:
+            unresolved.extend(people[index:])
+            return resolved, unresolved, exc
+        matches = [hit for hit in hits if _same_person(person.name, hit.title)]
+        if not matches:
+            unresolved.append(person)
+            continue
+        best = matches[0]
+        resolved.append(
+            replace(
+                best,
+                body=clean_spaces(f"{best.body} · AI Mode title: {person.title}"),
+            )
+        )
+    return resolved, unresolved, None
+
+
+def _same_person(name: str, result_title: str) -> bool:
+    tokens = [token for token in normalize_text(name).split() if len(token) > 1]
+    if len(tokens) < 2:
+        return False
+    head = normalize_text(re.split(r"\s+[-–—|]\s+", str(result_title or ""), maxsplit=1)[0])
+    head_tokens = set(head.split())
+    return tokens[0] in head_tokens and tokens[-1] in head_tokens
+
+
+def _record_unresolved_people(
+    rejections: list[dict[str, Any]],
+    people: list[Any],
+    task: dict[str, str],
+    source_name: str,
+) -> None:
+    """Keep AI Mode names without a findable profile visible in the review queue."""
+    existing = {
+        (normalize_text(str(item.get("Name") or "")), normalize_text(str(item.get("Company") or "")))
+        for item in rejections
+        if isinstance(item, dict)
+    }
+    for person in people:
+        key = (normalize_text(person.name), normalize_text(task["company"]))
+        if key in existing:
+            continue
+        existing.add(key)
+        rejections.append(
+            {
+                "Name": person.name,
+                "Designation": person.title,
+                "Company": task["company"],
+                "LinkedIn URL": "",
+                "Source": source_name,
+                "Evidence": clean_spaces(f"AI Mode: {person.context}")[:700],
+                "Requested Company": task["company"],
+                "Requested Designation": task["designation"],
+                "Reason": "linkedin_not_found",
+                "Reviewable": True,
+            }
+        )
+
+
 def _retry_failed_searches(
     path: Path,
     tasks: list[dict[str, str]],
@@ -738,6 +1044,7 @@ def _retry_failed_searches(
     checkpoint_path: Path,
     include_terms: list[str],
     exclude_terms: list[str],
+    strict_location: bool = False,
 ) -> tuple[list[dict[str, Any]], bool]:
     source_by_name = {source.name: source for source in sources}
     remaining: list[dict[str, Any]] = []
@@ -749,6 +1056,7 @@ def _retry_failed_searches(
             "location": str(item.get("location") or ""),
             "role_clause": str(item.get("role_clause") or ""),
             "query": str(item.get("query") or ""),
+            "only_source": str(item.get("only_source") or ""),
         }
         attempted = [str(value) for value in item.get("attempted_sources") or []]
         attempts = int(item.get("attempts") or 0)
@@ -757,6 +1065,7 @@ def _retry_failed_searches(
                 (
                     source for source in sources
                     if source.name not in attempted
+                    and _task_applies(task, source.name)
                     and source.name in source_by_name
                 ),
                 None,
@@ -789,6 +1098,17 @@ def _retry_failed_searches(
                     current_source=fallback.name,
                 ):
                     results = fallback.search(task["query"], max_results=max_results, headless=headless)
+                    resolved, unresolved, _resolve_error = _resolve_ai_mode_people(
+                        path,
+                        fallback,
+                        fallback,
+                        task,
+                        set(),
+                        max_results=max_results,
+                        headless=headless,
+                    )
+                    results = [*results, *resolved]
+                    _record_unresolved_people(rejections, unresolved, task, fallback.name)
                 _record_provider_outcome(
                     provider_outcomes,
                     fallback.name,
@@ -804,6 +1124,7 @@ def _retry_failed_searches(
                     seen_people,
                     include_terms=include_terms,
                     exclude_terms=exclude_terms,
+                    strict_location=strict_location,
                 )
                 if results:
                     item["resolved_by"] = fallback.name
@@ -857,8 +1178,11 @@ def load_company_poc_checkpoint(job_dir: Path | str) -> tuple[list[CompanyPoc], 
 def filter_company_pocs(pocs: list[CompanyPoc]) -> list[CompanyPoc]:
     filtered = [
         poc for poc in pocs
-        if role_matches(poc.designation, [poc.requested_designation])
-        and company_matches(poc.company, poc.requested_company)
+        if company_matches(poc.company, poc.requested_company)
+        and (
+            role_matches(poc.designation, [poc.requested_designation])
+            or _best_role([poc.designation], [poc.requested_designation])[0]
+        )
     ]
     unique: dict[str, CompanyPoc] = {}
     for poc in filtered:
@@ -876,6 +1200,8 @@ def company_pocs_frame(pocs: list[CompanyPoc]) -> pd.DataFrame:
         "Company",
         "LinkedIn ID",
         "LinkedIn URL",
+        "Location",
+        "Location Match",
         "Source",
         "Confidence",
         "Match Evidence",
@@ -908,57 +1234,125 @@ def company_poc_review_frame(rejections: list[dict[str, Any]]) -> pd.DataFrame:
 
 
 def company_poc_rejection_is_reviewable(item: dict[str, Any]) -> bool:
-    """Only surface genuine same-company, same-function senior near-matches."""
-    if str(item.get("Reason") or "") not in REVIEWABLE_REASONS:
-        return False
-    if not company_matches(
+    """Surface same-company near-matches; wrong companies never reach review."""
+    return _reviewable(
+        str(item.get("Reason") or ""),
         str(item.get("Company") or ""),
         str(item.get("Requested Company") or ""),
-    ):
-        return False
-    return _senior_functional_near_match(
         str(item.get("Designation") or ""),
         _split_requested_designations(str(item.get("Requested Designation") or "")),
     )
 
 
 def _reviewable_rejection(candidate, task: dict[str, str], reason: str) -> bool:
+    return _reviewable(
+        reason,
+        candidate.company,
+        task["company"],
+        candidate.designation,
+        _task_designations(task),
+    )
+
+
+def _reviewable(
+    reason: str,
+    company: str,
+    requested_company: str,
+    designation: str,
+    requested_designations: list[str],
+) -> bool:
     if reason not in REVIEWABLE_REASONS:
         return False
-    if not company_matches(candidate.company, task["company"]):
+    if not company_matches(company, requested_company):
         return False
-    return _senior_functional_near_match(candidate.designation, _task_designations(task))
+    if _different_company_same_word(company, requested_company):
+        return False
+    if reason in {"location_mismatch", "linkedin_not_found"}:
+        # Role already cleared (or AI Mode named them for this company).
+        return True
+    return _function_keyword_match(designation, requested_designations)
+
+
+_FUNCTION_TERMS: dict[str, set[str]] = {
+    "marketing": {
+        "marketing", "brand", "growth", "gtm", "go-to-market", "demand generation",
+        "communications", "content",
+    },
+    "field_marketing": {"field marketing", "marketing", "events", "field"},
+    "experiential_marketing": {"experiential", "marketing", "events", "brand"},
+    "events": {"events", "event", "partnerships", "community", "experiential", "field marketing"},
+    "growth": {"growth", "marketing", "gtm"},
+    "sales": {"sales"},
+    "revenue": {"revenue", "commercial"},
+    "customer_success": {"customer success", "client success"},
+    "customer_experience": {"customer experience", "client experience"},
+    "technology": {"technology", "engineering", "technical"},
+    "information_technology": {"information", "technology", "it"},
+    "finance": {"finance", "financial"},
+    "human_resources": {"human resources", "people", "hr"},
+    "talent_acquisition": {"talent acquisition", "recruiting"},
+    "founder": set(),
+    "executive": set(),
+}
+
+
+def _function_keywords(requested_designations: list[str]) -> set[str]:
+    functions = {resolve_role(requested).function for requested in requested_designations}
+    return {
+        keyword
+        for function in functions
+        for keyword in _FUNCTION_TERMS.get(function, {function.replace("_", " ")})
+    }
+
+
+def _function_keyword_match(text: str, requested_designations: list[str]) -> bool:
+    return any(
+        term_in_text(text, keyword) for keyword in _function_keywords(requested_designations)
+    )
 
 
 def _senior_functional_near_match(
     candidate_designation: str,
     requested_designations: list[str],
 ) -> bool:
-    text = normalize_text(candidate_designation)
-    if not re.search(r"\b(?:chief|cmo|svp|vp|vice president|head|director)\b", text):
+    if not _SENIORITY.search(candidate_designation or ""):
         return False
-    function_terms = {
-        "marketing": {"marketing", "brand", "growth"},
-        "growth": {"growth", "marketing"},
-        "sales": {"sales"},
-        "revenue": {"revenue", "commercial"},
-        "customer_success": {"customer success", "client success"},
-        "customer_experience": {"customer experience", "client experience"},
-        "technology": {"technology", "engineering", "technical"},
-        "information_technology": {"information", "technology", "it"},
-        "finance": {"finance", "financial"},
-        "human_resources": {"human resources", "people", "hr"},
-        "talent_acquisition": {"talent acquisition", "recruiting"},
-    }
-    requested_functions = {
-        resolve_role(requested).function for requested in requested_designations
-    }
-    keywords = {
-        keyword
-        for function in requested_functions
-        for keyword in function_terms.get(function, {function.replace("_", " ")})
-    }
-    return any(term_in_text(candidate_designation, keyword) for keyword in keywords)
+    return _function_keyword_match(candidate_designation, requested_designations)
+
+
+def _best_role(texts: list[str], requested_designations: list[str]) -> tuple[int, str, str]:
+    """Return (strength, requested designation, matching text) for the best role.
+
+    3/2: taxonomy match on any role text (parsed title, headline, AI Mode title).
+    1: a senior person in a requested function, a decision maker (founder,
+       C-suite, MD/GM), or a senior regional (APAC) leader.
+    """
+    candidates = [clean_spaces(text) for text in texts if clean_spaces(text)]
+    best = (0, "", "")
+    for text in candidates:
+        for requested in requested_designations:
+            strength = role_match_strength(text, requested)
+            if strength > best[0]:
+                best = (strength, requested, text)
+    if best[0]:
+        return best
+    for text in candidates:
+        if _senior_functional_near_match(text, requested_designations):
+            requested = next(
+                (
+                    item for item in requested_designations
+                    if _function_keyword_match(text, [item])
+                ),
+                requested_designations[0] if requested_designations else "",
+            )
+            return 1, requested, text
+    for text in candidates:
+        if _DECISION_MAKER.search(text):
+            return 1, "Decision maker", text
+    for text in candidates:
+        if _SENIORITY.search(text) and any(term_in_text(text, term) for term in _APAC_TERMS):
+            return 1, "Regional leader", text
+    return best
 
 
 def _split_requested_designations(value: str) -> list[str]:
@@ -990,6 +1384,7 @@ def _match_candidate(
     location: str = "",
     include_terms: list[str] | None = None,
     exclude_terms: list[str] | None = None,
+    strict_location: bool = False,
 ) -> tuple[CompanyPoc | None, str]:
     name = clean_spaces(candidate.name)
     if not _valid_name(name):
@@ -1004,39 +1399,120 @@ def _match_candidate(
         return None, "required_terms"
     parsed_company = clean_spaces(candidate.company)
     company_strength = company_match_strength(parsed_company, company)
-    if not company_strength:
+    if not company_strength or _different_company_same_word(parsed_company, company):
         return None, "company_mismatch"
     requested_designations = (
         unique_terms(designation) if isinstance(designation, list) else [designation]
     )
     parsed_designation = clean_spaces(candidate.designation)
-    role_scores = [
-        (role_match_strength(parsed_designation, requested), requested)
-        for requested in requested_designations
-    ]
-    role_strength, matched_designation = max(role_scores, default=(0, ""))
+    role_strength, matched_designation, role_text = _best_role(
+        _role_texts(candidate, parsed_company),
+        requested_designations,
+    )
     if not role_strength:
         return None, "designation_mismatch"
-    if location and not location_match(candidate, [location]):
-        return None, "location_mismatch"
+    detected_location = _detected_location(candidate)
+    location_label = ""
+    location_adjustment = 0
+    if location:
+        tier, tier_label = location_match_tier(candidate, [location])
+        if tier == "exact":
+            location_label = tier_label
+            location_adjustment = 6
+        elif _regional_match(match_text, location):
+            location_label = "APAC (regional)"
+            location_adjustment = 3
+        elif strict_location:
+            # Strict mode keeps only exact (and APAC) matches; near/out go to the
+            # review queue via the reviewable "location_mismatch" reason.
+            return None, "location_mismatch"
+        elif tier == "out":
+            location_label = f"Outside {location}"
+            location_adjustment = -6
+        else:
+            # Near match (fuzzy / region / city_mention / unknown): kept and flagged.
+            location_label = tier_label
+            location_adjustment = _POC_LOCATION_ADJUSTMENTS.get(tier, 0)
     evidence = clean_spaces(f"{candidate.title} {candidate.body}")[:700]
-    confidence = 68 + company_strength * 4 + role_strength * 4
+    confidence = 68 + company_strength * 4 + role_strength * 4 + location_adjustment
     if len(candidate.sources_seen) > 1:
         confidence += 4
     return (
         CompanyPoc(
             name=name,
-            designation=parsed_designation,
+            designation=role_text or parsed_designation,
             company=parsed_company,
             linkedin_url=normalize_linkedin_url(candidate.linkedin_url),
             source=", ".join(sorted(candidate.sources_seen)) or candidate.source,
-            confidence=min(confidence, 96),
+            confidence=max(1, min(confidence, 96)),
             evidence=evidence,
             requested_company=company,
             requested_designation=matched_designation,
+            location=detected_location,
+            location_match=location_label,
         ),
         "",
     )
+
+
+_COMPANY_SUFFIX_TOKENS = {
+    "ai", "app", "co", "com", "company", "corp", "corporation", "global", "group",
+    "hq", "inc", "io", "limited", "llc", "ltd", "plc", "pte", "pvt", "private",
+    "the", "apac", "asia", "pacific", "sea", "singapore", "sg", "india", "usa", "us",
+    "uk", "europe", "emea", "americas",
+    # Descriptors a company commonly appends to its own brand on LinkedIn.
+    "payments", "payment", "software", "technologies", "technology", "tech", "labs",
+    "solutions", "systems", "services", "digital", "platforms", "platform", "fintech",
+    "online", "india", "international", "holdings",
+}
+
+
+def _different_company_same_word(actual: str, requested: str) -> bool:
+    """Reject "Profound Capital" / "Profound Networks" for a one-word "Profound".
+
+    Single-word brand names are often ordinary words, so token overlap alone
+    matches unrelated firms. Text after punctuation is treated as a tagline
+    ("Profound. Building AI for marketers" is still Profound).
+    """
+    requested_tokens = [
+        token for token in normalize_text(requested).split()
+        if token not in _COMPANY_SUFFIX_TOKENS
+    ]
+    if len(requested_tokens) != 1:
+        return False
+    head = re.split(r"\s*[.|,(·•:;–—]\s*|\s+-\s+", clean_spaces(actual), maxsplit=1)[0]
+    actual_tokens = [
+        token for token in normalize_text(head).split()
+        if token not in _COMPANY_SUFFIX_TOKENS
+    ]
+    if not actual_tokens:
+        return False
+    return any(token != requested_tokens[0] for token in actual_tokens)
+
+
+def _role_texts(candidate, company: str) -> list[str]:
+    """Role strings to test, strongest first: parsed title, headline, AI Mode title."""
+    texts = [clean_spaces(candidate.designation)]
+    headline = parse_profile_fields(candidate.title or "", "")[1]
+    texts.append(re.split(r"\s+(?:@|at)\s+", clean_spaces(headline), maxsplit=1)[0])
+    texts.extend(match.group(1) for match in _AI_TITLE_RE.finditer(candidate.body or ""))
+    company_key = normalize_text(company)
+    return [
+        text for text in unique_terms(texts)
+        if text and normalize_text(text) != company_key
+    ]
+
+
+def _detected_location(candidate) -> str:
+    text = clean_spaces(f"{candidate.title} {candidate.body}")
+    match = re.search(r"\bLocation\s*:\s*([^·•|\n]{2,90})", text, re.IGNORECASE)
+    return clean_spaces(match.group(1)) if match else ""
+
+
+def _regional_match(text: str, location: str) -> bool:
+    if normalize_text(location) not in _APAC_LOCATIONS:
+        return False
+    return any(term_in_text(text, term) for term in _APAC_TERMS)
 
 
 def _valid_name(value: str) -> bool:
@@ -1046,20 +1522,6 @@ def _valid_name(value: str) -> bool:
         and 2 <= len(key.split()) <= 8
         and not bool(re.search(r"\d|@", value))
     )
-
-
-def _query_role_aliases(designation: str) -> list[str]:
-    """Keep company searches concise while covering the canonical title and main alias."""
-    return resolve_role(designation).terms[:2]
-
-
-def _title_role_clause(aliases: list[str]) -> str:
-    clauses = [f'intitle:"{_safe_quote(alias)}"' for alias in unique_terms(aliases)]
-    if not clauses:
-        return ""
-    if len(clauses) == 1:
-        return clauses[0]
-    return "(" + " OR ".join(clauses) + ")"
 
 
 def _task_designations(task: dict[str, str]) -> list[str]:
@@ -1139,6 +1601,8 @@ def _poc_from_data(value: dict[str, Any]) -> CompanyPoc:
         evidence=str(value.get("evidence") or ""),
         requested_company=str(value.get("requested_company") or ""),
         requested_designation=str(value.get("requested_designation") or ""),
+        location=str(value.get("location") or ""),
+        location_match=str(value.get("location_match") or ""),
     )
 
 
