@@ -1112,6 +1112,24 @@ def test_ai_mode_tasks_are_one_prompt_per_company_template_and_location():
     assert tasks[0]["designations"].split("||") == PROFOUND_ROLES
 
 
+def test_ai_mode_prompts_use_short_keyword_format_with_selected_roles():
+    tasks = build_ai_mode_tasks(["Swiggy"], ["CMO", "Brand Head"], ["Bengaluru"])
+    assert [task["query"] for task in tasks] == [
+        '"Swiggy" senior marketing lead / CMO / VP marketing / brand head '
+        "Bengaluru region LinkedIn profiles",
+        '"Swiggy" CMO / Brand Head Bengaluru region LinkedIn profiles',
+    ]
+
+
+def test_person_lookup_queries_go_strict_to_loose():
+    from speedy_scraper.company_pocs import person_lookup_queries
+
+    assert person_lookup_queries("Asha Rao", "Swiggy", "VP Marketing, Food", "") == [
+        'site:linkedin.com/in "Asha Rao" "Swiggy"',
+        '"Asha Rao" "Swiggy" VP Marketing LinkedIn',
+    ]
+
+
 def test_ai_mode_prompt_drops_location_phrase_when_no_location():
     prompt = render_ai_mode_prompt(DEFAULT_AI_MODE_TEMPLATES[0], "Profound", "")
     assert "region" not in prompt
@@ -1204,7 +1222,7 @@ class FakeAiModeSource:
 
     def search(self, query, *, max_results, headless=True):
         self.queries.append(query)
-        if query.startswith("site:"):
+        if "LinkedIn profiles" not in query:
             if '"Hannah Hughes"' in query:
                 return [
                     SearchResult(
@@ -1242,8 +1260,12 @@ def test_ai_mode_job_resolves_named_people_to_linkedin_profiles(tmp_path: Path):
     status = read_status(job_dir)
 
     assert [poc.linkedin_url for poc in pocs] == ["https://www.linkedin.com/in/hannah-hughes/"]
-    # site: tasks never run on the AI Mode source; only the prompt + 2 lookups do.
-    assert len(fake.queries) == 3
+    # site: tasks never run on the AI Mode source; only the prompt + lookups do:
+    # Hannah resolves on the first lookup, Marla exhausts all 3 follow-ups.
+    assert len(fake.queries) == 1 + 1 + 3
+    assert fake.queries[2] == 'site:linkedin.com/in "Marla Davies" "Profound"'
+    assert fake.queries[3] == '"Marla Davies" "Profound" Head of Content & Customer Advocacy LinkedIn'
+    assert fake.queries[4].startswith('site:linkedin.com/in "Marla Davies" ("Singapore"')
     assert status["searches_total"] == 1
     unresolved = [row for row in rejections if row["Reason"] == "linkedin_not_found"]
     assert [row["Name"] for row in unresolved] == ["Marla Davies"]

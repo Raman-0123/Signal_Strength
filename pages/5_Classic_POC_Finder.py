@@ -21,6 +21,8 @@ from speedy_scraper.background_jobs import (
 )
 from speedy_scraper.company_pocs import (
     DEFAULT_AI_MODE_TEMPLATES,
+    build_ai_mode_tasks,
+    build_company_poc_tasks,
     company_poc_rejection_is_reviewable,
     company_poc_review_frame,
     company_pocs_frame,
@@ -54,12 +56,12 @@ _role_tax: dict = _load_yaml("role_taxonomy.yaml").get("roles", {})
 _all_locations = list(_location_tax.keys())
 _all_roles = list(_role_tax.keys())
 
-st.set_page_config(page_title="Company + Designation POC Finder", layout="wide")
+st.set_page_config(page_title="Classic POC Finder", layout="wide")
 cloud_runtime = is_streamlit_cloud()
 st.markdown(action_button_css(), unsafe_allow_html=True)
 # CSS removed to rely on Streamlit default light theme
 
-st.title("Company + Designation POC Finder")
+st.title("Classic POC Finder (site: search)")
 st.markdown(
     "Target the exact companies and roles you care about. Speedy Scraper automatically searches public results "
     "for personal LinkedIn profiles and verifies both inputs against candidate records."
@@ -68,7 +70,16 @@ st.markdown(
 with st.form("company_poc_form"):
     left, mid, right = st.columns(3)
     companies_text = left.text_area(
-        "Company / university names — one per line", "", height=180
+        "Company / university names — one per line",
+        "",
+        height=180,
+        placeholder="JPMorgan Chase\nWalmart Global Tech\nZeta | Zeta Suite | Better World Technology",
+        help=(
+            "Refine a company's search by adding the names its employees use on LinkedIn "
+            "after a | — e.g. `Swiggy | Bundl Technologies`. Companies in "
+            "config/company_profiles.yaml already carry aliases, look-alike exclusions "
+            "and their own title conventions (e.g. Accenture's 'Managing Director Marketing')."
+        ),
     )
     left.caption(
         "Works for universities & colleges too — enter the institution name here and pick "
@@ -136,14 +147,17 @@ with st.form("company_poc_form"):
     )
     with st.expander("Google AI Mode prompts", expanded=False):
         ai_mode_templates_text = st.text_area(
-            "One prompt per line — {company} and {location} are filled in per search",
+            "One prompt per line — {company}, {roles} and {location} are filled in per search",
             "\n".join(DEFAULT_AI_MODE_TEMPLATES),
             height=170,
             help=(
-                "Used only when google_ai_mode is selected. Keep the company in quotes and "
-                "ask for names, titles and LinkedIn URLs: AI Mode reads a bare lowercase "
-                "name like 'profound' as an ordinary word and 'POC' as 'proof of concept'. "
-                "Without a location, the '{location} region' phrase is dropped."
+                "Used only when google_ai_mode is selected. Format: "
+                "\"{company}\" <titles> {location} region LinkedIn profiles. "
+                "{roles} = the designations selected above (first 6). Keep the company in "
+                "quotes: a bare lowercase name like 'profound' reads as an ordinary word. "
+                "Each person the answer names is then opened via their LinkedIn link, or "
+                "looked up with follow-up searches. Without a location, "
+                "'{location} region' is dropped."
             ),
         )
     strict_location = st.checkbox(
@@ -194,11 +208,18 @@ with st.form("company_poc_form"):
         placeholder="https://docs.google.com/spreadsheets/d/...",
         help="Paste a public Google Sheet URL to exclude existing POCs from the search.",
     )
-    with st.container(key="company-run-action"):
+    run_col, preview_col = st.columns([3, 1])
+    with run_col.container(key="company-run-action"):
         start = st.form_submit_button(
             "Start Company POC Job",
             type="primary",
             width="stretch",
+        )
+    with preview_col.container(key="company-preview-action"):
+        preview = st.form_submit_button(
+            "Preview refined queries",
+            width="stretch",
+            help="Shows the exact AI Mode prompts and site: queries without running any search.",
         )
 
 if "company_poc_job_dir" not in st.session_state:
@@ -239,6 +260,55 @@ def _save_uploads(files, job_dir: Path) -> list[str]:
         saved.append(str(target.resolve()))
     return saved
 
+
+if preview:
+    preview_companies = _lines(companies_text)
+    preview_roles = list(dict.fromkeys([*designations, *_lines(custom_designations_text)]))
+    if not preview_companies or not preview_roles:
+        st.error("Enter at least one company and one designation to preview queries.")
+    else:
+        preview_tasks = build_company_poc_tasks(
+            preview_companies,
+            preview_roles,
+            locations,
+            _lines(include_terms_text),
+            _lines(exclude_terms_text),
+            int(query_passes),
+        )
+        if "google_ai_mode" in sources:
+            ai_preview = build_ai_mode_tasks(
+                preview_companies, preview_roles, locations, _lines(ai_mode_templates_text)
+            )
+            st.caption(
+                f"{len(ai_preview)} Google AI Mode prompts — each named person without a "
+                "link gets up to 3 follow-up LinkedIn searches"
+            )
+            st.dataframe(
+                [
+                    {
+                        "Company": task["company"],
+                        "Location": task["location"],
+                        "AI Mode prompt": task["query"],
+                    }
+                    for task in ai_preview
+                ],
+                width="stretch",
+                hide_index=True,
+            )
+        st.caption(f"{len(preview_tasks)} site: queries per selected search provider")
+        st.dataframe(
+            [
+                {
+                    "Company": task["company"],
+                    "Designation": task["designation"],
+                    "Location": task["location"],
+                    "Query": task["query"],
+                }
+                for task in preview_tasks
+            ],
+            width="stretch",
+            hide_index=True,
+        )
 
 if start:
     companies = _lines(companies_text)

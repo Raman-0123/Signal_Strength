@@ -16,6 +16,15 @@ from speedy_scraper.background_jobs import (
 )
 from speedy_scraper.config import config_from_mapping
 from speedy_scraper.exports import rejections_frame, write_result
+from speedy_scraper.lead_quality import (
+    company_search_name,
+    is_known_company,
+    is_missing_company,
+    parse_company_page,
+    same_company_page,
+    tidy_company,
+)
+from speedy_scraper.linkedin import normalize_linkedin_url
 from speedy_scraper.models import (
     RawCandidate,
     RejectedCandidate,
@@ -24,10 +33,16 @@ from speedy_scraper.models import (
     SearchResult,
     VerifiedLead,
 )
-from speedy_scraper.parser import candidates_from_results, merge_candidates, repair_candidate_fields
+from speedy_scraper.parser import (
+    candidates_from_results,
+    merge_candidates,
+    parse_profile_result,
+    repair_candidate_fields,
+)
 from speedy_scraper.pipeline import load_existing_urls, rank_candidates
 from speedy_scraper.query import build_queries
 from speedy_scraper.sources import (
+    DdgsSource,
     SourceError,
     build_sources,
     close_sources,
@@ -36,7 +51,13 @@ from speedy_scraper.sources import (
     search_source_page,
 )
 from speedy_scraper.text import any_term_in_text, clean_spaces
-from speedy_scraper.validator import candidate_filter_reason, validate_candidate
+from speedy_scraper.validator import (
+    candidate_filter_reason,
+    candidate_quality,
+    candidate_role_matches,
+    location_match_tier,
+    validate_candidate,
+)
 
 CHECKPOINT_VERSION = 3
 
@@ -170,6 +191,13 @@ def run_lead_job(job_dir: Path | str, *, source_builder=None) -> ScrapeResult:
     )
 
     try:
+        if verify_collected_only and phase != "search":
+            # Re-apply the (possibly stricter) saved filters to every candidate
+            # of a finished job without any new discovery searches.
+            clear_stop(path)
+            validation_index = _reset_classification(leads, rejections, metrics)
+            existing_urls = set(dedupe_urls)
+            phase = "verify"
         if phase == "search":
             if verify_collected_only:
                 clear_stop(path)
@@ -191,6 +219,7 @@ def run_lead_job(job_dir: Path | str, *, source_builder=None) -> ScrapeResult:
                     metrics,
                     company_evidence_cache,
                     existing_urls,
+                    source_builder=source_builder,
                 )
                 return _pause_job(
                     path,
@@ -254,6 +283,7 @@ def run_lead_job(job_dir: Path | str, *, source_builder=None) -> ScrapeResult:
                     metrics,
                     company_evidence_cache,
                     existing_urls,
+                    source_builder=source_builder,
                 )
                 return _pause_job(
                     path,
@@ -320,6 +350,7 @@ def run_lead_job(job_dir: Path | str, *, source_builder=None) -> ScrapeResult:
             metrics,
             company_evidence_cache,
             existing_urls,
+            source_builder=source_builder,
         )
         if stop_requested(path):
             return _pause_job(
@@ -693,6 +724,48 @@ def _run_verification_phase(
     metrics: Counter[str],
     company_evidence_cache: dict[str, str],
     existing_urls: set[str],
+    *,
+    source_builder=None,
+) -> tuple[ScrapeResult, int]:
+    enricher = CompanyEnricher(path, config)
+    try:
+        return _verify_candidates(
+            path,
+            checkpoint_path,
+            config,
+            queries,
+            query_index,
+            source_index,
+            validation_index,
+            candidates_by_url,
+            leads,
+            rejections,
+            source_errors,
+            metrics,
+            company_evidence_cache,
+            existing_urls,
+            enricher,
+        )
+    finally:
+        enricher.close()
+
+
+def _verify_candidates(
+    path: Path,
+    checkpoint_path: Path,
+    config: ScrapeConfig,
+    queries: list[str],
+    query_index: int,
+    source_index: int,
+    validation_index: int,
+    candidates_by_url: dict[str, RawCandidate],
+    leads: list[VerifiedLead],
+    rejections: list[RejectedCandidate],
+    source_errors: list[str],
+    metrics: Counter[str],
+    company_evidence_cache: dict[str, str],
+    existing_urls: set[str],
+    enricher: CompanyEnricher,
 ) -> tuple[ScrapeResult, int]:
     ranked = rank_candidates(candidates_by_url.values(), config)
     validation_index = min(validation_index, len(ranked))
@@ -728,6 +801,24 @@ def _run_verification_phase(
             # match must be present in the candidate's own collected result evidence.
             company_evidence_cache[company_key] = ""
 
+        if enricher.enrich(candidate):
+            metrics["companies_enriched"] += 1
+        company_name = candidate_quality(candidate).company
+        company_key = clean_spaces(company_name).lower()
+        passes_brief = not candidate_filter_reason(
+            candidate,
+            roles=config.roles,
+            locations=config.locations,
+            industries=config.industries,
+            company_names=config.company_names,
+            business_model=config.business_model,
+            require_target_company=config.require_target_company,
+            include_terms=config.include_terms,
+            exclude_terms=config.exclude_terms,
+        )
+        if passes_brief and enricher.company_page(company_name, company_evidence_cache):
+            metrics["company_pages_found"] += 1
+        company_evidence = company_evidence_cache.get(company_key, "")
         lead, rejection = validate_candidate(
             candidate,
             roles=config.roles,
@@ -742,6 +833,7 @@ def _run_verification_phase(
             minimum_sources=config.minimum_sources,
             include_terms=config.include_terms,
             exclude_terms=config.exclude_terms,
+            **strict_validation_kwargs(config),
         )
         if lead:
             leads.append(lead)
@@ -793,6 +885,132 @@ def _run_verification_phase(
         ),
         validation_index,
     )
+
+
+def strict_validation_kwargs(config: ScrapeConfig) -> dict[str, Any]:
+    return {
+        "require_named_company": config.require_named_company,
+        "reject_fractional_roles": config.reject_fractional_roles,
+        "location_precision": config.location_precision,
+        "minimum_followers": config.minimum_followers,
+        "require_known_company": config.require_known_company,
+        "minimum_company_followers": config.minimum_company_followers,
+    }
+
+
+ENRICH_MARK = "enrich:"
+NO_COMPANY_PAGE = "[no LinkedIn company page found]"
+LOOKUP_BACKENDS = ("bing", "duckduckgo", "yahoo", "brave")
+
+
+def _default_lookup_source():
+    # A dedicated, browser-free DDGS client: no CAPTCHAs, and company pages are
+    # kept (the discovery sources drop everything that is not a /in/ profile).
+    return DdgsSource(backends=LOOKUP_BACKENDS, personal_profiles_only=False)
+
+
+class CompanyEnricher:
+    """Extra public lookups for candidates that already pass title + location.
+
+    * ``enrich`` — when the company is still unknown, search
+      ``"Name" "Title" linkedin`` and accept only a result with the candidate's
+      exact LinkedIn URL; its card names the current company.
+    * ``company_page`` — once per company, find its LinkedIn company page and
+      keep the snippet ("48,101 followers on LinkedIn · 11-50 employees") as
+      company evidence. Known enterprises are skipped.
+
+    At most ``config.enrichment_limit`` lookups per job. Attempts are recorded
+    (``queries_seen`` / ``lookup:`` cache keys, both checkpointed) so a resumed
+    or re-verified job never repeats them.
+    """
+
+    def __init__(self, path: Path, config: ScrapeConfig, lookup_source_factory=None):
+        self.path = path
+        self.config = config
+        self.factory = lookup_source_factory or _default_lookup_source
+        self.enabled = bool(config.enrich_unknown_companies and config.enrichment_limit)
+        self.source = None
+        self.used = 0
+
+    def enrich(self, candidate: RawCandidate) -> bool:
+        if not self._budget_left():
+            return False
+        if any(str(query).startswith(ENRICH_MARK) for query in candidate.queries_seen):
+            return False
+        if candidate_quality(candidate).company_source != "missing":
+            return False
+        if not candidate_role_matches(candidate, self.config.roles):
+            return False
+        if location_match_tier(candidate, self.config.locations)[0] == "out":
+            return False
+        title = " ".join(clean_spaces(candidate.designation).replace('"', "").split()[:6])
+        name = clean_spaces(candidate.name).replace('"', "")
+        query = clean_spaces(f'"{name}" "{title}" linkedin' if title else f'"{name}" linkedin')
+        candidate.queries_seen.add(ENRICH_MARK + query)
+        results = self._search(query, f"Looking up the current company of {name}")
+        for result in results:
+            if normalize_linkedin_url(result.href) != candidate.linkedin_url:
+                continue
+            parsed = parse_profile_result(result)
+            if parsed is None:
+                continue
+            candidate.body = clean_spaces(f"{parsed.body} {candidate.body}")[:1800]
+            candidate.evidence = clean_spaces(f"{candidate.evidence} {parsed.evidence}")[:1800]
+            company = tidy_company(parsed.company)
+            if company:
+                candidate.company = company
+                return True
+        return False
+
+    def company_page(self, company: str, cache: dict[str, str]) -> bool:
+        key = clean_spaces(company).lower()
+        if not self._budget_left():
+            return False
+        if is_missing_company(company) or is_known_company(company):
+            return False
+        if cache.get(key) or cache.get(f"lookup:{key}"):
+            return False
+        cache[f"lookup:{key}"] = "1"
+        name = company_search_name(company).replace('"', "")
+        snippet = self._company_snippet(f'"{name}" linkedin company', company)
+        if snippet and parse_company_page(snippet) == (None, "") and self._budget_left():
+            # The page exists but this snippet omitted its size; ask once more.
+            extra = self._company_snippet(f'"{name}" linkedin followers employees', company)
+            snippet = clean_spaces(f"{snippet} · {extra}") if extra else snippet
+        cache[key] = snippet[:900] if snippet else NO_COMPANY_PAGE
+        return bool(snippet)
+
+    def _company_snippet(self, query: str, company: str) -> str:
+        for result in self._search(query, f"Checking company size of {company}"):
+            if "linkedin.com/company" not in str(result.href).lower():
+                continue
+            if same_company_page(result.title, company):
+                return clean_spaces(f"{result.title} · {result.body}")
+        return ""
+
+    def _budget_left(self) -> bool:
+        return self.enabled and self.used < self.config.enrichment_limit
+
+    def _search(self, query: str, activity: str) -> list[SearchResult]:
+        self.used += 1
+        if self.source is None:
+            self.source = self.factory()
+        try:
+            with JobHeartbeat(
+                self.path,
+                activity=activity,
+                current_source=getattr(self.source, "name", "lookup"),
+                current_query=query,
+            ):
+                return list(self.source.search(query, max_results=8, headless=True))
+        except SourceError:
+            self.enabled = False
+            return []
+
+    def close(self) -> None:
+        if self.source is not None:
+            close_sources([self.source])
+            self.source = None
 
 
 def _relevant_candidate_count(candidates, config: ScrapeConfig) -> int:
@@ -1039,6 +1257,14 @@ def _verified_lead_from_data(
         confidence=int(value.get("confidence") or 0),
         evidence=str(value.get("evidence") or ""),
         location_tier=str(value.get("location_tier") or ""),
+        company_tier=str(value.get("company_tier") or ""),
+        followers=(int(value["followers"]) if value.get("followers") is not None else None),
+        flags=str(value.get("flags") or ""),
+        company_source=str(value.get("company_source") or ""),
+        company_followers=(
+            int(value["company_followers"]) if value.get("company_followers") is not None else None
+        ),
+        company_size=str(value.get("company_size") or ""),
     )
 
 

@@ -1,18 +1,24 @@
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import pandas as pd
 
+from speedy_scraper.lead_quality import assess
 from speedy_scraper.models import RejectedCandidate, ScrapeConfig, ScrapeResult, VerifiedLead
 
 LEAD_COLUMNS = [
     "Name",
     "Designation",
     "Company",
+    "Company Tier",
+    "Company Followers",
+    "Company Size",
     "Location",
     "Location Tier",
+    "Followers",
+    "Quality Flags",
     "LinkedIn ID",
     "LinkedIn URL",
     "Source",
@@ -33,15 +39,43 @@ REJECTION_COLUMNS = [
 ]
 
 
+def with_quality(lead: VerifiedLead) -> VerifiedLead:
+    """Fill quality fields for leads saved before they existed (from evidence)."""
+    if lead.company_tier:
+        return lead
+    quality = assess(
+        name=lead.name,
+        designation=lead.designation,
+        company=lead.company,
+        # Saved evidence starts with the result headline ("Name - Title ... LinkedIn").
+        title=lead.evidence[:240],
+        body=lead.evidence,
+    )
+    return replace(
+        lead,
+        company=quality.company,
+        company_tier=quality.company_tier,
+        followers=quality.followers,
+        flags=quality.flag_text,
+        company_source=quality.company_source,
+    )
+
+
 def leads_frame(leads: list[VerifiedLead]) -> pd.DataFrame:
+    leads = [with_quality(lead) for lead in leads]
     return pd.DataFrame(
         [
             {
                 "Name": lead.name,
                 "Designation": lead.designation,
                 "Company": lead.company,
+                "Company Tier": lead.company_tier,
+                "Company Followers": lead.company_followers,
+                "Company Size": lead.company_size,
                 "Location": lead.location,
                 "Location Tier": lead.location_tier,
+                "Followers": lead.followers,
+                "Quality Flags": lead.flags,
                 "LinkedIn ID": lead.linkedin_id,
                 "LinkedIn URL": lead.linkedin_url,
                 "Source": lead.source,

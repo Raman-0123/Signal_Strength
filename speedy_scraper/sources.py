@@ -252,7 +252,7 @@ def _ddgs_query_variants(query: str) -> list[str]:
         flags=re.IGNORECASE,
     )
     relaxed = re.sub(
-        r"\bsite:(?:[a-z]{2,3}\.|www\.)?linkedin\.com/(?:in/?\b)?",
+        r"\bsite:(?:[a-z]{2,3}\.|www\.)?linkedin\.com(?:/[\w/-]*)?",
         "LinkedIn",
         portable,
         flags=re.IGNORECASE,
@@ -284,7 +284,7 @@ def portable_query(query: str) -> str:
         flags=re.IGNORECASE,
     )
     value = re.sub(
-        r"\bsite:(?:[a-z]{2,3}\.|www\.)?linkedin\.com/(?:in/?\b)?",
+        r"\bsite:(?:[a-z]{2,3}\.|www\.)?linkedin\.com(?:/[\w/-]*)?",
         "LinkedIn",
         value,
         flags=re.IGNORECASE,
@@ -677,6 +677,8 @@ class GoogleAiModeSource(BrowserSearchSource):
         )
         self.ai_mode_url = GOOGLE_AI_MODE_URL
         self.last_unlinked_people: list[AiModePerson] = []
+        # The answer body of the latest AI Mode prompt, shown to the user as-is.
+        self.last_answer_text = ""
 
     def _navigate(self, page_obj: Any, *, url: str, query: str, page: int) -> None:
         # Typing into the box on an AI Mode page would ask AI Mode again, so
@@ -701,6 +703,7 @@ class GoogleAiModeSource(BrowserSearchSource):
                 query, page=page, max_results=max_results, headless=headless
             )
         self.last_unlinked_people = []
+        self.last_answer_text = ""
         if page > 1:
             return SearchPage(results=[], page=page, has_next=False)
         if self._disabled_reason:
@@ -748,6 +751,7 @@ class GoogleAiModeSource(BrowserSearchSource):
             href_resolver=_browser_href_resolver(page_obj, source=self.name),
         )
         self.last_unlinked_people = people
+        self.last_answer_text = ai_mode_reply_text(text)
         return SearchPage(results=results, page=1, has_next=False)
 
 

@@ -1,0 +1,287 @@
+# Companies treated as "Known enterprise" in the Company Tier column and by
+# the "Only known enterprises" strict filter. Everything in
+# company_profiles.yaml (names + aliases) also counts as known.
+# Matching ignores Ltd / Pvt / Inc / India / Group, and a known name may be
+# followed by more words ("Infosys BPM", "Walmart Global Tech India").
+# Add your own target accounts here — one name per line.
+
+companies:
+  # Indian IT services & enterprise
+  - Infosys
+  - TCS
+  - Tata Consultancy Services
+  - Wipro
+  - HCLTech
+  - HCL Technologies
+  - Tech Mahindra
+  - LTIMindtree
+  - L&T Technology Services
+  - Mphasis
+  - Persistent Systems
+  - Coforge
+  - Hexaware
+  - Zensar Technologies
+  - Birlasoft
+  - Cyient
+  - KPIT Technologies
+  - Sonata Software
+  - Happiest Minds
+  - Mindtree
+  - Tata Elxsi
+  - Mastek
+  - Redington
+  - Zoho
+  - Freshworks
+  - Tally Solutions
+  - Infoedge
+  - Info Edge
+  # Global IT, consulting & cloud
+  - Accenture
+  - Capgemini
+  - Cognizant
+  - IBM
+  - Deloitte
+  - EY
+  - Ernst & Young
+  - KPMG
+  - PwC
+  - McKinsey & Company
+  - Boston Consulting Group
+  - Bain & Company
+  - DXC Technology
+  - NTT DATA
+  - Fujitsu
+  - Atos
+  - Genpact
+  - EXL
+  - WNS
+  - Concentrix
+  - Teleperformance
+  - Microsoft
+  - Google
+  - Amazon
+  - Amazon Web Services
+  - AWS
+  - Meta
+  - Apple
+  - Oracle
+  - SAP
+  - Salesforce
+  - Adobe
+  - ServiceNow
+  - Workday
+  - VMware
+  - Broadcom
+  - Intel
+  - AMD
+  - NVIDIA
+  - Qualcomm
+  - Texas Instruments
+  - Samsung
+  - Samsung R&D Institute
+  - LG Electronics
+  - Sony
+  - Philips
+  - Siemens
+  - Bosch
+  - ABB
+  - Honeywell
+  - GE
+  - GE HealthCare
+  - Schneider Electric
+  - Dell Technologies
+  - Dell
+  - HP
+  - HPE
+  - Hewlett Packard Enterprise
+  - Lenovo
+  - Cisco
+  - Juniper Networks
+  - Nokia
+  - Ericsson
+  - Nutanix
+  - Cohesity
+  - NetApp
+  - Pure Storage
+  - Commvault
+  - Veeam
+  - Rubrik
+  - Palo Alto Networks
+  - Fortinet
+  - Check Point Software
+  - Zscaler
+  - CrowdStrike
+  - Qlik
+  - Tableau
+  - Snowflake
+  - Databricks
+  - Atlassian
+  - Intuit
+  - PayPal
+  - Visa
+  - Mastercard
+  - American Express
+  - Uber
+  - LinkedIn
+  - Thoughtworks
+  - Publicis Sapient
+  - EPAM
+  - Globant
+  - Unisys
+  - Ciena
+  - Synopsys
+  - Cadence
+  - Autodesk
+  - Hexagon
+  - Dassault Systemes
+  - Hitachi
+  - Toshiba
+  - Panasonic
+  - Airbus
+  - Boeing
+  - Rolls-Royce
+  # Banks, insurance & financial services
+  - HDFC Bank
+  - ICICI Bank
+  - Axis Bank
+  - Kotak Mahindra Bank
+  - State Bank of India
+  - SBI
+  - Yes Bank
+  - IndusInd Bank
+  - IDFC FIRST Bank
+  - Federal Bank
+  - Bajaj Finserv
+  - Bajaj Finance
+  - HDFC Life
+  - ICICI Lombard
+  - SBI Life
+  - Tata AIA
+  - Max Life
+  - Standard Chartered
+  - HSBC
+  - Citi
+  - Citibank
+  - Barclays
+  - Deutsche Bank
+  - Morgan Stanley
+  - Fidelity
+  - BlackRock
+  - State Street
+  - Northern Trust
+  - UBS
+  - BNY
+  - Societe Generale
+  - BNP Paribas
+  - NPCI
+  - Paytm
+  - Pine Labs
+  - BharatPe
+  - Groww
+  - Juspay
+  - Zeta
+  - Perfios
+  # Consumer internet & product companies in Bengaluru
+  - Ola
+  - Ola Electric
+  - Zomato
+  - Blinkit
+  - Zepto
+  - BigBasket
+  - Nykaa
+  - Udaan
+  - Dunzo
+  - ShareChat
+  - InMobi
+  - Unacademy
+  - BYJU'S
+  - upGrad
+  - PhysicsWallah
+  - Practo
+  - Urban Company
+  - MakeMyTrip
+  - OYO
+  - Lenskart
+  - boAt
+  - Dream11
+  - MPL
+  - Games24x7
+  - Licious
+  - Rapido
+  - Ather Energy
+  - Delhivery
+  - Cars24
+  - Spinny
+  - Postman
+  - BrowserStack
+  - Chargebee
+  - Darwinbox
+  - Druva
+  - Icertis
+  - Whatfix
+  - LeadSquared
+  - MoEngage
+  - CleverTap
+  - Mindtickle
+  - Sprinklr
+  - Uniphore
+  - Yellow.ai
+  - Haptik
+  - Fractal
+  - Tiger Analytics
+  - Mu Sigma
+  - Course5 Intelligence
+  # Conglomerates & large Indian corporates
+  - Reliance Industries
+  - Reliance Jio
+  - Jio
+  - Reliance Retail
+  - Tata Group
+  - Tata Motors
+  - Tata Steel
+  - Titan Company
+  - Tata Digital
+  - Tata 1mg
+  - Mahindra
+  - Aditya Birla Group
+  - Godrej
+  - ITC
+  - Hindustan Unilever
+  - Unilever
+  - Nestle
+  - Procter & Gamble
+  - P&G
+  - Marico
+  - Dabur
+  - Britannia
+  - Asian Paints
+  - Bharti Airtel
+  - Airtel
+  - Vodafone Idea
+  - Larsen & Toubro
+  - L&T
+  - Adani Group
+  - JSW
+  - Biocon
+  - Wockhardt
+  - Dr. Reddy's
+  - Sun Pharma
+  - Cipla
+  - Apollo Hospitals
+  - Manipal Hospitals
+  - Narayana Health
+  - Toyota Kirloskar Motor
+  - Volvo
+  - Mercedes-Benz
+  - Shell
+  - Tesco
+  - Lowe's
+  - Walmart
+  - Myntra
+  - Flipkart
+  - Swiggy
+  - PhonePe
+  - Razorpay
+  - Meesho
+  - CRED
+  - Zerodha

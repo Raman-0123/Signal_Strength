@@ -160,6 +160,12 @@ class LeadScraper:
                 minimum_sources=config.minimum_sources,
                 include_terms=config.include_terms,
                 exclude_terms=config.exclude_terms,
+                require_named_company=config.require_named_company,
+                reject_fractional_roles=config.reject_fractional_roles,
+                location_precision=config.location_precision,
+                minimum_followers=config.minimum_followers,
+                require_known_company=config.require_known_company,
+                minimum_company_followers=config.minimum_company_followers,
             )
             if lead:
                 leads.append(lead)

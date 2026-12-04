@@ -135,8 +135,15 @@ The extracted list is saved immediately, then enrichment is checkpointed after
 each person under `exports/jobs/url_people/`. Closing the page does not stop the
 background worker.
 
-The sidebar also includes a separate **Company + Designation POC Finder** at
-`http://localhost:8501/Company_Designation_POC_Finder`. Enter company names and
+The sidebar's **Google AI POC Finder** (`http://localhost:8501/Google_AI_POC_Finder`)
+types `<company> <role> <location>` into Google AI Mode (e.g. `TTK Prestige Ltd senior
+marketing lead bangalore`), reads the people in the answer, matches each one to their
+LinkedIn link by name (or runs follow-up LinkedIn searches), and exports Name,
+Designation, Company, LinkedIn, Email and Phone. Email/phone need a ContactOut API key
+(`CONTACTOUT_API_KEY` or the Options field). Jobs live under `exports/jobs/ai_pocs/`.
+
+The older `site:`-query finder is kept as **Classic POC Finder**
+(`http://localhost:8501/Classic_POC_Finder`). Enter company names and
 designations one per line. It searches each exact company-role pair, exports only
 evidence-backed personal LinkedIn profiles, and supports the same Stop/Resume
 workflow. Its checkpoints live under `exports/jobs/company_pocs/`.

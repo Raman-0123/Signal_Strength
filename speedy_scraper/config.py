@@ -58,6 +58,18 @@ def config_from_mapping(value: dict[str, Any], *, catalog: dict[str, Any] | None
         exclude_terms=_list(merged.get("exclude_terms")),
         query_mode=str(merged.get("query_mode") or "Balanced"),
         existing_files=[Path(item) for item in _list(merged.get("existing_files"))],
+        require_named_company=bool(merged.get("require_named_company", False)),
+        reject_fractional_roles=bool(merged.get("reject_fractional_roles", False)),
+        location_precision=(
+            str(merged.get("location_precision") or "any").lower()
+            if str(merged.get("location_precision") or "any").lower() in {"exact", "near", "any"}
+            else "any"
+        ),
+        minimum_followers=max(0, int(merged.get("minimum_followers") or 0)),
+        require_known_company=bool(merged.get("require_known_company", False)),
+        enrich_unknown_companies=bool(merged.get("enrich_unknown_companies", False)),
+        enrichment_limit=max(0, int(merged.get("enrichment_limit") or 60)),
+        minimum_company_followers=max(0, int(merged.get("minimum_company_followers") or 0)),
     )
 
 

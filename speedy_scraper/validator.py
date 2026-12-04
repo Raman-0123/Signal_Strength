@@ -4,6 +4,18 @@ import re
 
 from rapidfuzz import fuzz
 
+from speedy_scraper.lead_quality import (
+    FLAG_CONSULTANT,
+    FLAG_FRACTIONAL,
+    FLAG_LOW_REACH,
+    FLAG_SMALL_COMPANY,
+    TIER_KNOWN,
+    LeadQuality,
+    assess,
+    linkedin_country,
+    owned_by_other_person,
+    strip_search_noise,
+)
 from speedy_scraper.linkedin import linkedin_id, normalize_linkedin_url
 from speedy_scraper.models import RawCandidate, RejectedCandidate, VerifiedLead
 from speedy_scraper.sources import independent_source_families
@@ -25,8 +37,17 @@ LOCATION_TIER_WEIGHTS = {
     "region": 12,
     "city_mention": 11,
     "unknown": 10,
+    # Served from the requested country's LinkedIn domain (in.linkedin.com) but
+    # no city in the snippet.
+    "country": 10,
     "out": 0,
 }
+# Which location tiers each strict precision setting accepts.
+LOCATION_PRECISION_TIERS = {
+    "exact": {"exact", "fuzzy"},
+    "near": {"exact", "fuzzy", "region", "city_mention", "country"},
+}
+_STRUCTURED_LOCATION = re.compile(r"\bLocation\s*:\s*([^·•|\n]{2,90})", re.IGNORECASE)
 _FUZZY_LOCATION_THRESHOLD = 88
 
 _INVALID_NAMES = {
@@ -132,6 +153,12 @@ def validate_candidate(
     minimum_sources: int = 1,
     include_terms: list[str] | None = None,
     exclude_terms: list[str] | None = None,
+    require_named_company: bool = False,
+    reject_fractional_roles: bool = False,
+    location_precision: str = "any",
+    minimum_followers: int = 0,
+    require_known_company: bool = False,
+    minimum_company_followers: int = 0,
 ) -> tuple[VerifiedLead | None, RejectedCandidate | None]:
     url = normalize_linkedin_url(candidate.linkedin_url)
     if not url:
@@ -162,6 +189,31 @@ def validate_candidate(
         1, minimum_sources
     ):
         return None, _reject(candidate, "source_count", location_tier=location_tier)
+    quality = candidate_quality(
+        candidate,
+        minimum_followers=minimum_followers or 300,
+        company_evidence=company_evidence,
+        minimum_company_followers=minimum_company_followers,
+    )
+    strict_reason = strict_filter_reason(
+        quality,
+        location_tier=location_tier,
+        locations=locations,
+        require_named_company=require_named_company,
+        reject_fractional_roles=reject_fractional_roles,
+        location_precision=location_precision,
+        minimum_followers=minimum_followers,
+        require_known_company=require_known_company,
+        minimum_company_followers=minimum_company_followers,
+    )
+    if strict_reason:
+        return None, _reject(
+            candidate,
+            strict_reason,
+            reviewable=True,
+            location_tier=location_tier,
+            company=quality.company,
+        )
     evidence = clean_spaces(f"{candidate.evidence} {company_evidence}")[:1200]
     confidence = confidence_score(
         candidate,
@@ -171,24 +223,98 @@ def validate_candidate(
         company_names,
         company_evidence,
         business_model,
-    )
+    ) - quality_penalty(quality)
     if confidence < minimum_confidence:
-        return None, _reject(candidate, "confidence")
+        return None, _reject(candidate, "confidence", company=quality.company)
     return (
         VerifiedLead(
             name=clean_spaces(candidate.name),
             designation=clean_spaces(candidate.designation),
-            company=clean_spaces(candidate.company),
+            company=quality.company,
             location=location,
             linkedin_id=linkedin_id(url),
             linkedin_url=url,
             source=", ".join(sorted(candidate.sources_seen)) or candidate.source,
-            confidence=confidence,
+            confidence=max(1, confidence),
             evidence=evidence,
             location_tier=location_tier,
+            company_tier=quality.company_tier,
+            followers=quality.followers,
+            flags=quality.flag_text,
+            company_source=quality.company_source,
+            company_followers=quality.company_followers,
+            company_size=quality.company_size,
         ),
         None,
     )
+
+
+def candidate_quality(
+    candidate: RawCandidate,
+    *,
+    minimum_followers: int = 300,
+    company_evidence: str = "",
+    minimum_company_followers: int = 0,
+) -> LeadQuality:
+    return assess(
+        name=candidate.name,
+        designation=candidate.designation,
+        company=candidate.company,
+        title=candidate.title,
+        body=f"{candidate.body} {candidate.evidence}",
+        minimum_followers=minimum_followers,
+        company_evidence=company_evidence,
+        minimum_company_followers=minimum_company_followers,
+    )
+
+
+def strict_filter_reason(
+    quality: LeadQuality,
+    *,
+    location_tier: str,
+    locations: list[str],
+    require_named_company: bool = False,
+    reject_fractional_roles: bool = False,
+    location_precision: str = "any",
+    minimum_followers: int = 0,
+    require_known_company: bool = False,
+    minimum_company_followers: int = 0,
+) -> str:
+    """First failed strict check, or ``""``. Failures go to the review queue."""
+    if reject_fractional_roles and (
+        FLAG_FRACTIONAL in quality.flags or FLAG_CONSULTANT in quality.flags
+    ):
+        return "fractional_or_consultant"
+    if require_named_company and quality.company_source == "missing":
+        return "unknown_company"
+    if require_known_company and quality.company_tier != TIER_KNOWN:
+        return "not_known_enterprise"
+    accepted = LOCATION_PRECISION_TIERS.get(location_precision)
+    if locations and accepted is not None and location_tier not in accepted:
+        return "location_unconfirmed"
+    if minimum_followers and quality.followers is not None and quality.followers < minimum_followers:
+        return "low_reach"
+    if minimum_company_followers and FLAG_SMALL_COMPANY in quality.flags:
+        return "small_company"
+    return ""
+
+
+def quality_penalty(quality: LeadQuality) -> int:
+    """Confidence deductions so weak-but-kept leads sort below clean ones."""
+    penalty = 0
+    if quality.company_source == "missing":
+        penalty += 10
+    elif quality.company_source == "recovered":
+        penalty += 3
+    if FLAG_FRACTIONAL in quality.flags:
+        penalty += 10
+    if FLAG_CONSULTANT in quality.flags:
+        penalty += 6
+    if FLAG_LOW_REACH in quality.flags:
+        penalty += 6
+    if FLAG_SMALL_COMPANY in quality.flags:
+        penalty += 6
+    return penalty
 
 
 def role_matches(designation: str, roles: list[str]) -> bool:
@@ -269,8 +395,8 @@ def _level_matches(text: str, level: str) -> bool:
 def location_match(candidate: RawCandidate, locations: list[str]) -> str:
     if not locations:
         return "Not requested"
-    text = clean_spaces(f"{candidate.title} {candidate.body} {candidate.evidence}")
-    structured = re.search(r"\bLocation\s*:\s*([^·•|\n]{2,90})", text, re.IGNORECASE)
+    text = _location_text(candidate)
+    structured = _own_structured_location(text, candidate.name)
     if structured:
         location = clean_spaces(structured.group(1))
         canonical = canonical_location_from_text(location, locations)
@@ -283,7 +409,9 @@ def location_match(candidate: RawCandidate, locations: list[str]) -> str:
     title_location = canonical_location_from_text(candidate.title, locations)
     if title_location:
         return title_location
-    fallback_text = clean_spaces(f"{candidate.title} {candidate.body}")[:600]
+    fallback_text = _without_foreign_locations(
+        strip_search_noise(clean_spaces(f"{candidate.title} {candidate.body}")), candidate.name
+    )[:600]
     fallback_location = canonical_location_from_text(fallback_text, locations)
     if not fallback_location:
         return ""
@@ -312,8 +440,8 @@ def location_match_tier(candidate: RawCandidate, locations: list[str]) -> tuple[
     exact = location_match(candidate, locations)
     if exact:
         return "exact", exact
-    text = clean_spaces(f"{candidate.title} {candidate.body} {candidate.evidence}")
-    structured = re.search(r"\bLocation\s*:\s*([^·•|\n]{2,90})", text, re.IGNORECASE)
+    text = _location_text(candidate)
+    structured = _own_structured_location(text, candidate.name)
     if structured:
         current = clean_spaces(structured.group(1))
         state = _state_hit(current, locations)
@@ -332,7 +460,41 @@ def location_match_tier(candidate: RawCandidate, locations: list[str]) -> tuple[
         return "fuzzy", f"~{clean_spaces(candidate.title)[:60]}"
     if canonical_location_from_text(text, locations):
         return "city_mention", "Location mentioned"
+    # LinkedIn serves a profile from its country's domain (au.linkedin.com).
+    country = linkedin_country(f"{candidate.title} {candidate.body} {candidate.evidence}")
+    wanted = {resolve_location(location).linkedin_subdomain for location in locations} - {""}
+    if country and wanted:
+        if country in wanted:
+            return "country", f"Country: {country}.linkedin.com (city unconfirmed)"
+        return "out", f"Outside: {country}.linkedin.com profile"
     return "unknown", "Location unknown"
+
+
+def _location_text(candidate: RawCandidate) -> str:
+    return _without_foreign_locations(
+        strip_search_noise(clean_spaces(f"{candidate.title} {candidate.body} {candidate.evidence}")),
+        candidate.name,
+    )
+
+
+def _without_foreign_locations(text: str, name: str) -> str:
+    """Blank out ``Location:`` fields that belong to another person's blended card."""
+    spans = [
+        match.span()
+        for match in _STRUCTURED_LOCATION.finditer(text)
+        if owned_by_other_person(text, match.start(), name)
+    ]
+    for start, end in reversed(spans):
+        text = f"{text[:start]} {text[end:]}"
+    return text
+
+
+def _own_structured_location(text: str, name: str):
+    """First ``Location:`` field that is not part of another person's card."""
+    for match in _STRUCTURED_LOCATION.finditer(text):
+        if not owned_by_other_person(text, match.start(), name):
+            return match
+    return None
 
 
 def _state_hit(text: str, locations: list[str]) -> str:
@@ -528,11 +690,12 @@ def _reject(
     *,
     reviewable: bool = False,
     location_tier: str = "",
+    company: str = "",
 ) -> RejectedCandidate:
     return RejectedCandidate(
         name=clean_spaces(candidate.name),
         designation=clean_spaces(candidate.designation),
-        company=clean_spaces(candidate.company),
+        company=clean_spaces(company or candidate.company),
         linkedin_url=normalize_linkedin_url(candidate.linkedin_url) or candidate.linkedin_url,
         reason=reason,
         source=", ".join(sorted(candidate.sources_seen)) or candidate.source,

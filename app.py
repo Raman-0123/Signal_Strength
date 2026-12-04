@@ -243,6 +243,176 @@ def _prepare_saved_provider_retry(job_dir: Path) -> None:
     write_json(job_dir / "config.json", config)
 
 
+_LOCATION_PRECISION_LABELS = {
+    "exact": "Exact city only",
+    "near": "City, same state, or same-country profile",
+    "any": "Any — flag only",
+}
+STRICT_DEFAULTS = {
+    "require_named_company": True,
+    "reject_fractional_roles": True,
+    "location_precision": "exact",
+    "minimum_followers": 300,
+    "minimum_company_followers": 1000,
+    "require_known_company": False,
+    "enrich_unknown_companies": True,
+    "enrichment_limit": 60,
+}
+STRICT_REASON_LABELS = {
+    "unknown_company": "No current company found",
+    "fractional_or_consultant": "Fractional / consultant / advisor / mentor title",
+    "location_unconfirmed": "Location not confirmed as the requested city",
+    "low_reach": "Low LinkedIn reach (followers)",
+    "small_company": "Small company (LinkedIn company page)",
+    "not_known_enterprise": "Not in the known-enterprise list",
+    "location": "Current location outside the requested area",
+}
+
+
+def _strict_controls(key: str, saved: dict | None = None) -> dict:
+    """Strict verification widgets; returns the job-config keys they set."""
+    saved = {**STRICT_DEFAULTS, **(saved or {})}
+    left, right = st.columns(2, gap="large")
+    require_named_company = left.checkbox(
+        "Require a named current company",
+        value=bool(saved["require_named_company"]),
+        key=f"{key}_named",
+        help="Profiles whose company stays 'Unknown' after recovery go to the review queue.",
+    )
+    reject_fractional = left.checkbox(
+        "Reject fractional, interim, consultant, advisor & mentor titles",
+        value=bool(saved["reject_fractional_roles"]),
+        key=f"{key}_fractional",
+    )
+    require_known = left.checkbox(
+        "Only known enterprises",
+        value=bool(saved["require_known_company"]),
+        key=f"{key}_known",
+        help="Keep only companies in config/known_companies.yaml or company_profiles.yaml.",
+    )
+    enrich = left.checkbox(
+        "Look up missing companies and company size (extra searches)",
+        value=bool(saved["enrich_unknown_companies"]),
+        key=f"{key}_enrich",
+        help=(
+            "For candidates that already pass title and location: one profile search to name an "
+            "'Unknown' company, and one LinkedIn company-page search per company to read its "
+            "follower count / employee range. Known enterprises are skipped."
+        ),
+    )
+    precision_options = list(_LOCATION_PRECISION_LABELS)
+    precision = right.radio(
+        "Location precision",
+        precision_options,
+        index=precision_options.index(str(saved["location_precision"]))
+        if str(saved["location_precision"]) in precision_options
+        else 0,
+        format_func=lambda value: _LOCATION_PRECISION_LABELS[value],
+        key=f"{key}_precision",
+        horizontal=False,
+    )
+    min_followers = right.number_input(
+        "Minimum person followers",
+        min_value=0,
+        max_value=50000,
+        value=int(saved["minimum_followers"]),
+        step=100,
+        key=f"{key}_followers",
+        help="Applied only when the follower count is visible in the result. 0 turns it off.",
+    )
+    min_company_followers = right.number_input(
+        "Minimum company-page followers",
+        min_value=0,
+        max_value=1_000_000,
+        value=int(saved["minimum_company_followers"]),
+        step=500,
+        key=f"{key}_company_followers",
+        help=(
+            "Needs the company lookup. Companies below this, or with an employee range under "
+            "200, are treated as small. Known enterprises are never small. 0 turns it off."
+        ),
+    )
+    return {
+        "require_named_company": bool(require_named_company),
+        "reject_fractional_roles": bool(reject_fractional),
+        "require_known_company": bool(require_known),
+        "enrich_unknown_companies": bool(enrich),
+        "enrichment_limit": int(saved.get("enrichment_limit") or 60),
+        "location_precision": str(precision),
+        "minimum_followers": int(min_followers),
+        "minimum_company_followers": int(min_company_followers),
+    }
+
+
+def _filter_leads(frame: pd.DataFrame, key: str) -> pd.DataFrame:
+    """Interactive filters over the verified leads table."""
+    if frame.empty:
+        return frame
+    flags = sorted(
+        {
+            flag.strip()
+            for value in frame["Quality Flags"].fillna("")
+            for flag in str(value).split(",")
+            if flag.strip()
+        }
+    )
+    row_a = st.columns([1.2, 1.2, 1.6])
+    tiers = row_a[0].multiselect(
+        "Company tier",
+        sorted(frame["Company Tier"].dropna().unique()),
+        key=f"{key}_tier",
+        placeholder="All tiers",
+    )
+    location_tiers = row_a[1].multiselect(
+        "Location tier",
+        sorted(frame["Location Tier"].dropna().unique()),
+        key=f"{key}_loc",
+        placeholder="All location tiers",
+    )
+    hide_flags = row_a[2].multiselect(
+        "Hide rows flagged",
+        flags,
+        key=f"{key}_flags",
+        placeholder="Keep every flag",
+    )
+    row_b = st.columns([1, 1, 1, 1.6])
+    min_conf = row_b[0].number_input("Min confidence", 0, 99, 0, key=f"{key}_conf")
+    min_people = row_b[1].number_input("Min followers", 0, 1_000_000, 0, step=100, key=f"{key}_pf")
+    min_company = row_b[2].number_input(
+        "Min company followers", 0, 10_000_000, 0, step=500, key=f"{key}_cf"
+    )
+    search = row_b[3].text_input(
+        "Search name / title / company", key=f"{key}_q", placeholder="e.g. Head of Brand"
+    )
+    view = frame
+    if tiers:
+        view = view[view["Company Tier"].isin(tiers)]
+    if location_tiers:
+        view = view[view["Location Tier"].isin(location_tiers)]
+    if hide_flags:
+        view = view[
+            ~view["Quality Flags"].fillna("").apply(
+                lambda value: any(flag in str(value) for flag in hide_flags)
+            )
+        ]
+    if min_conf:
+        view = view[view["Confidence"] >= min_conf]
+    if min_people:
+        followers = pd.to_numeric(view["Followers"], errors="coerce")
+        view = view[followers.isna() | (followers >= min_people)]
+    if min_company:
+        company_followers = pd.to_numeric(view["Company Followers"], errors="coerce")
+        view = view[company_followers >= min_company]
+    if search.strip():
+        needle = search.strip().casefold()
+        view = view[
+            view[["Name", "Designation", "Company"]]
+            .fillna("")
+            .apply(lambda row: needle in " ".join(map(str, row)).casefold(), axis=1)
+        ]
+    return view
+
+
 def _unreviewed_candidates_frame(checkpoint: dict, result) -> pd.DataFrame:
     """Expose candidates preserved before a failed or paused verification pass."""
     reviewed_urls = {
@@ -402,6 +572,13 @@ with st.form("public_lead_search", clear_on_submit=False):
             help="A candidate is rejected if any term appears in their result evidence.",
         )
 
+    with st.expander("Strict verification", expanded=True):
+        st.caption(
+            "Leads that pass title and location but fail a strict check are not lost: "
+            "they go to the review queue with the reason."
+        )
+        strict_settings = _strict_controls("form_strict")
+
     with st.expander("Remove duplicates", expanded=False):
         st.markdown(
             '<div class="dedupe-note">Add previous exports or a public Google Sheet. Every personal LinkedIn URL already present will be skipped.</div>',
@@ -491,6 +668,7 @@ if submitted:
             "include_terms": include_terms,
             "exclude_terms": exclude_terms,
             "existing_files": [],
+            **strict_settings,
         }
         full_plan_config = {**config, "max_queries": max_query_budget}
         full_plan_size = len(build_queries(config_from_mapping(full_plan_config)))
@@ -762,8 +940,48 @@ def job_monitor() -> None:
             )
             st.code("\n".join(result.queries), language="text")
 
+    if not active and checkpoint.get("candidates"):
+        with st.expander(
+            "Re-verify this run with strict settings (no new discovery searches)",
+            expanded=False,
+        ):
+            st.caption(
+                "Re-applies title, location and the strict checks below to every collected "
+                "candidate. Company lookups (if ticked) are the only searches it makes."
+            )
+            reverify_settings = _strict_controls(
+                f"reverify_{job_dir.name}",
+                {key: job_config[key] for key in STRICT_DEFAULTS if key in job_config},
+            )
+            if st.button(
+                "Re-verify all collected candidates",
+                key=f"reverify_button_{job_dir.name}",
+                type="primary",
+                width="stretch",
+            ):
+                verify_config = read_json(job_dir / "config.json", default={})
+                verify_config = verify_config if isinstance(verify_config, dict) else {}
+                verify_config.update(reverify_settings)
+                verify_config["verify_collected_only"] = True
+                write_json(job_dir / "config.json", verify_config)
+                launch_job(job_dir, "speedy_scraper.lead_job")
+                st.rerun(scope="fragment")
+
     if result.leads:
-        st.dataframe(leads_frame(result.leads), width="stretch", hide_index=True)
+        all_leads = leads_frame(result.leads)
+        with st.expander("Filter verified leads", expanded=True):
+            visible_leads = _filter_leads(all_leads, f"filter_{job_dir.name}")
+            st.caption(f"Showing {len(visible_leads)} of {len(all_leads)} verified leads")
+        st.dataframe(visible_leads, width="stretch", hide_index=True)
+        if len(visible_leads) != len(all_leads):
+            st.download_button(
+                "Download filtered leads (CSV)",
+                visible_leads.to_csv(index=False).encode("utf-8"),
+                f"Filtered_Leads_{job_dir.name}.csv",
+                "text/csv",
+                width="stretch",
+                key=f"filtered_download_{job_dir.name}",
+            )
     elif not active:
         st.info("No public result has passed every selected filter yet.")
     else:
@@ -772,14 +990,19 @@ def job_monitor() -> None:
     reviewable_rejections = [item for item in result.rejections if getattr(item, "reviewable", False)]
     if reviewable_rejections:
         review_frame = rejections_frame(reviewable_rejections)
+        review_frame.insert(
+            4,
+            "Why held back",
+            review_frame["Reason"].map(lambda value: STRICT_REASON_LABELS.get(str(value), str(value))),
+        )
         with st.expander(
-            f"Location review — role matched, current location outside the area ({len(reviewable_rejections)})",
+            f"Review queue — title matched, failed a location or strict check ({len(reviewable_rejections)})",
             expanded=not result.leads,
         ):
             st.caption(
-                "These people matched the requested role but their current location is outside the "
-                "requested area. They are kept here for you to review rather than dropped — check the "
-                "Location Tier column."
+                "These people matched the requested title but failed the location check or one of "
+                "the strict checks. They are kept for manual review rather than dropped — see "
+                "'Why held back'."
             )
             st.dataframe(review_frame, width="stretch", hide_index=True)
             st.download_button(

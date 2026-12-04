@@ -15,6 +15,13 @@ from speedy_scraper.background_jobs import (
     update_status,
     write_json,
 )
+from speedy_scraper.company_profiles import (
+    CompanyProfile,
+    company_name,
+    headline_company,
+    profiles_by_name,
+    resolve_company,
+)
 from speedy_scraper.linkedin import linkedin_id, normalize_linkedin_url
 from speedy_scraper.models import DEFAULT_SOURCE_NAMES, SearchResult
 from speedy_scraper.parser import candidates_from_results, parse_profile_fields
@@ -37,7 +44,6 @@ from speedy_scraper.text import (
 from speedy_scraper.validator import (
     company_match_strength,
     company_matches,
-    location_match,
     location_match_tier,
     role_match_strength,
     role_matches,
@@ -61,20 +67,17 @@ DEFAULT_RETRY_ATTEMPTS = 2
 REVIEWABLE_REASONS = {"designation_mismatch", "location_mismatch", "linkedin_not_found"}
 AI_MODE_SOURCE = "google_ai_mode"
 MAX_AI_PEOPLE_PER_PROMPT = 8
-# Google AI Mode reads a bare lowercase company name as an ordinary word and
-# "POC" as "proof of concept", so prompts name the company explicitly in quotes
-# and ask for people, titles and profile URLs.
+# Short keyword prompts in the form people type into Google:
+#   "<company>" senior marketing lead / CMO / VP / brand head <location> region LinkedIn profiles
+# Google's AI answer then lists the people with their profile links. The company
+# stays in quotes because a bare lowercase name ("profound") reads as an ordinary
+# word. {roles} is filled with the designations selected for the job.
 DEFAULT_AI_MODE_TEMPLATES = (
-    'List the senior marketing leaders and heads of marketing at the company "{company}" '
-    "covering the {location} region, with each person's full name, current job title "
-    "and LinkedIn profile URL",
-    'List the senior events, APAC and partnerships leaders at the company "{company}" '
-    "covering the {location} region, with each person's full name, current job title "
-    "and LinkedIn profile URL",
-    'List the senior decision makers (founders, C-suite, VPs, regional heads) at the '
-    'company "{company}" covering the {location} region, with each person\'s full name, '
-    "current job title and LinkedIn profile URL",
+    '"{company}" senior marketing lead / CMO / VP marketing / brand head '
+    "{location} region LinkedIn profiles",
+    '"{company}" {roles} {location} region LinkedIn profiles',
 )
+MAX_PROMPT_ROLES = 6
 _LOCATION_PHRASE = re.compile(
     r"\s*(?:\b(?:in|for|covering|across)\s+)?(?:the\s+)?\{location\}(?:\s+region)?",
     re.IGNORECASE,
@@ -147,25 +150,50 @@ def build_company_poc_tasks(
     base_tasks: list[dict[str, str]] = []
     locs = unique_terms(locations) if locations else [""]
     include_clause = " ".join(f'"{_safe_quote(term)}"' for term in unique_terms(include_terms or []))
-    excludes = unique_terms([*DEFAULT_QUERY_EXCLUDES, *(exclude_terms or [])])
-    exclude_clause = " ".join(f'-"{_safe_quote(term)}"' for term in excludes)
-    for company in unique_terms(companies):
-        for designation in unique_terms(designations):
+    roles = unique_terms(designations)
+    for profile in profiles_by_name(unique_terms(companies)).values():
+        company = profile.name
+        company_clause = _or_clause(profile.query_names)
+        excludes = unique_terms([*DEFAULT_QUERY_EXCLUDES, *(exclude_terms or []), *profile.exclude])
+        exclude_clause = " ".join(f'-"{_safe_quote(term)}"' for term in excludes)
+        # Requested roles first, then one search for this company's own title
+        # conventions (e.g. "Managing Director Marketing" at Accenture).
+        role_specs = [(role, role, _role_or_clause(role)) for role in roles]
+        # Titles already covered by a selected role's synonyms would only repeat a search.
+        covered = {
+            normalize_text(term) for role in roles for term in resolve_role(role).terms
+        }
+        company_titles = [
+            title for title in profile.titles_for(roles)
+            if normalize_text(title) not in covered
+        ]
+        for start in range(0, len(company_titles), MAX_ROLE_QUERY_TERMS):
+            chunk = company_titles[start : start + MAX_ROLE_QUERY_TERMS]
+            role_specs.append(
+                (
+                    " / ".join(chunk),
+                    TASK_DESIGNATION_SEPARATOR.join([*chunk, *roles]),
+                    _or_clause(chunk),
+                )
+            )
+        for designation, designation_set, role_clause in role_specs:
             for loc in locs:
-                role_clause = _role_or_clause(designation)
-                loc_clause = f' "{_safe_quote(loc)}"' if loc else ""
+                loc_clause = f" {_or_clause(location_query_terms(loc))}" if loc else ""
                 base_tasks.append(
                     {
                         "company": company,
+                        "company_aliases": TASK_DESIGNATION_SEPARATOR.join(profile.aliases),
+                        "company_clause": company_clause,
                         "designation": designation,
-                        "designations": designation,
+                        "designations": designation_set,
                         "location": loc,
                         "role_clause": role_clause,
+                        "location_clause": loc_clause.strip(),
                         "include_clause": include_clause,
                         "exclude_clause": exclude_clause,
                         "query": clean_spaces(
-                            f'{PROFILE_SITE} "{_safe_quote(company)}" '
-                            f'{role_clause}{loc_clause} {include_clause} {exclude_clause}'
+                            f"{PROFILE_SITE} {company_clause} "
+                            f"{role_clause}{loc_clause} {include_clause} {exclude_clause}"
                         ),
                     }
                 )
@@ -200,9 +228,14 @@ def build_ai_mode_tasks(
     prompts = unique_terms(templates or []) or list(DEFAULT_AI_MODE_TEMPLATES)
     roles = unique_terms(designations)
     tasks: list[dict[str, str]] = []
-    for company in unique_terms(companies):
+    for company in unique_terms([company_name(line) for line in companies]):
         for loc in (unique_terms(locations) if locations else [""]):
+            seen: set[str] = set()
             for template in prompts:
+                query = render_ai_mode_prompt(template, company, loc, roles)
+                if not query or normalize_text(query) in seen:
+                    continue
+                seen.add(normalize_text(query))
                 tasks.append(
                     {
                         "company": company,
@@ -210,19 +243,34 @@ def build_ai_mode_tasks(
                         "designations": TASK_DESIGNATION_SEPARATOR.join(roles),
                         "location": loc,
                         "role_clause": "",
-                        "query": render_ai_mode_prompt(template, company, loc),
+                        "query": query,
                         "only_source": AI_MODE_SOURCE,
                     }
                 )
     return tasks
 
 
-def render_ai_mode_prompt(template: str, company: str, location: str = "") -> str:
+def render_ai_mode_prompt(
+    template: str,
+    company: str,
+    location: str = "",
+    roles: list[str] | None = None,
+) -> str:
+    """Fill {company}, {location} and {roles} into one AI Mode prompt.
+
+    Without a location the "{location} region" phrase is dropped; without roles
+    a {roles} template falls back to the generic senior-marketing wording.
+    """
     text = str(template or "")
     if not clean_spaces(location):
         text = _LOCATION_PHRASE.sub("", text)
-    text = text.replace("{company}", clean_spaces(company)).replace(
-        "{location}", clean_spaces(location)
+    role_text = " / ".join(unique_terms(roles or [])[:MAX_PROMPT_ROLES]) or (
+        "senior marketing lead / CMO / VP marketing / brand head"
+    )
+    text = (
+        text.replace("{company}", clean_spaces(company))
+        .replace("{location}", clean_spaces(location))
+        .replace("{roles}", role_text)
     )
     return clean_spaces(text)
 
@@ -270,9 +318,27 @@ def _role_or_clause(designation: str) -> str:
         terms.append(cleaned)
         if len(terms) >= MAX_ROLE_QUERY_TERMS:
             break
-    if len(terms) == 1:
-        return f'"{terms[0]}"'
-    return "(" + " OR ".join(f'"{term}"' for term in terms) + ")"
+    return _or_clause(terms)
+
+
+def _or_clause(terms: list[str]) -> str:
+    quoted = [f'"{_safe_quote(term)}"' for term in unique_terms(terms) if _safe_quote(term)]
+    if len(quoted) <= 1:
+        return quoted[0] if quoted else ""
+    return "(" + " OR ".join(quoted) + ")"
+
+
+def location_query_terms(location: str, limit: int = 2) -> list[str]:
+    """Short spellings of a location for the query: Bengaluru → Bengaluru, Bangalore.
+
+    Comma/slash forms ("Bengaluru, Karnataka, India") and "Area" forms contain a
+    short spelling already, so they only waste query words.
+    """
+    terms = [
+        term for term in resolve_location(location).terms
+        if not re.search(r"[,/]", term) and "area" not in term.lower()
+    ]
+    return unique_terms(terms or [location])[:limit]
 
 
 def _company_query_variants(task: dict[str, str]) -> list[str]:
@@ -282,21 +348,22 @@ def _company_query_variants(task: dict[str, str]) -> list[str]:
     location = _safe_quote(str(task.get("location") or ""))
     if not base:
         return []
+    company_clause = str(task.get("company_clause") or f'"{company}"')
     role_clause = str(task.get("role_clause") or "")
     filters = f'{task.get("include_clause") or ""} {task.get("exclude_clause") or ""}'
-    loc_clause = f'"{location}"' if location else ""
+    loc_clause = str(task.get("location_clause") or (f'"{location}"' if location else ""))
     subdomain = resolve_location(location).linkedin_subdomain if location else ""
 
     candidates = [
         base,
         # LinkedIn serves profiles on country subdomains (sg.linkedin.com/in/...),
         # which is a stronger location signal than a quoted city in the snippet.
-        f'site:{subdomain}.linkedin.com/in "{company}" {role_clause} {filters}'
+        f'site:{subdomain}.linkedin.com/in {company_clause} {role_clause} {filters}'
         if subdomain
         else "",
         f'{PROFILE_SITE} "at {company}" {role_clause} {loc_clause} {filters}',
         f'{PROFILE_SITE} "Experience: {company}" {role_clause} {loc_clause} {filters}',
-        f'{PROFILE_SITE} "{company}" {role_clause} {filters}' if location else "",
+        f'{PROFILE_SITE} {company_clause} {role_clause} {filters}' if location else "",
         f'{PROFILE_SITE} "Company: {company}" {role_clause} {loc_clause} {filters}',
     ]
     return list(dict.fromkeys(" ".join(value.split()) for value in candidates if value.strip()))
@@ -349,7 +416,10 @@ def run_company_poc_job(
     max_results = max(1, int(config.get("max_results_per_search") or 20))
     headless = bool(config.get("browser_headless", True))
     pocs = (
-        filter_company_pocs([_poc_from_data(item) for item in checkpoint.get("pocs", [])])
+        filter_company_pocs(
+            [_poc_from_data(item) for item in checkpoint.get("pocs", [])],
+            profiles_by_name(_strings(config.get("companies"))),
+        )
         if checkpoint
         else []
     )
@@ -790,6 +860,7 @@ def _upsert_retry(
         {
             "task_index": int(task_index),
             "company": str(task.get("company") or ""),
+            "company_aliases": str(task.get("company_aliases") or ""),
             "designation": str(task.get("designation") or ""),
             "designations": str(task.get("designations") or ""),
             "location": str(task.get("location") or ""),
@@ -888,6 +959,7 @@ def _consume_results(
             include_terms=include_terms or [],
             exclude_terms=exclude_terms or [],
             strict_location=strict_location,
+            profile=_task_profile(task),
         )
         if poc:
             pocs.append(poc)
@@ -955,24 +1027,30 @@ def _resolve_ai_mode_people(
         if key in resolved_names:
             continue
         resolved_names.add(key)
-        query = f'{PROFILE_SITE} "{_safe_quote(person.name)}" "{_safe_quote(company)}"'
-        try:
-            with JobHeartbeat(
-                path,
-                activity=f"Finding LinkedIn profile for {person.name}",
-                current_company=company,
-                current_designation=person.title,
-                current_source=resolver.name,
-            ):
-                hits = resolver.search(query, max_results=min(max_results, 5), headless=headless)
-        except SourceError as exc:
-            unresolved.extend(people[index:])
-            return resolved, unresolved, exc
-        matches = [hit for hit in hits if _same_person(person.name, hit.title)]
-        if not matches:
+        best: SearchResult | None = None
+        for query in person_lookup_queries(person.name, company, person.title, task.get("location", "")):
+            try:
+                with JobHeartbeat(
+                    path,
+                    activity=f"Finding LinkedIn profile for {person.name}",
+                    current_company=company,
+                    current_designation=person.title,
+                    current_source=resolver.name,
+                ):
+                    hits = resolver.search(query, max_results=min(max_results, 5), headless=headless)
+            except SourceError as exc:
+                unresolved.extend(people[index:])
+                return resolved, unresolved, exc
+            matches = [
+                hit for hit in hits
+                if normalize_linkedin_url(hit.href) and _same_person(person.name, hit.title)
+            ]
+            if matches:
+                best = matches[0]
+                break
+        if best is None:
             unresolved.append(person)
             continue
-        best = matches[0]
         resolved.append(
             replace(
                 best,
@@ -980,6 +1058,30 @@ def _resolve_ai_mode_people(
             )
         )
     return resolved, unresolved, None
+
+
+def person_lookup_queries(name: str, company: str, title: str = "", location: str = "") -> list[str]:
+    """Follow-up searches for one person the AI answer named, strictest first.
+
+    1. ``site:linkedin.com/in "Name" "Company"`` — the profile itself.
+    2. ``"Name" "Company" <title> LinkedIn`` — no site filter, for profiles
+       whose snippet doesn't repeat the company the way AI Mode spelled it.
+    3. ``site:linkedin.com/in "Name" <location>`` — when the company name on
+       the profile differs (rebrand, parent group, abbreviation).
+    Only hits that are linkedin.com/in profiles of the same person are kept.
+    """
+    person = _safe_quote(name)
+    org = _safe_quote(company)
+    if not person:
+        return []
+    short_title = clean_spaces(re.split(r"[,(|·]", _safe_quote(title or ""), maxsplit=1)[0])[:60]
+    loc = _safe_quote(location)
+    queries = [
+        f'{PROFILE_SITE} "{person}" "{org}"' if org else f'{PROFILE_SITE} "{person}"',
+        f'"{person}" "{org}" {short_title} LinkedIn' if org else "",
+        f'{PROFILE_SITE} "{person}" {_or_clause(location_query_terms(loc))}' if loc else "",
+    ]
+    return list(dict.fromkeys(clean_spaces(query) for query in queries if query.strip()))
 
 
 def _same_person(name: str, result_title: str) -> bool:
@@ -1051,6 +1153,7 @@ def _retry_failed_searches(
     for item in queue:
         task = {
             "company": str(item.get("company") or ""),
+            "company_aliases": str(item.get("company_aliases") or ""),
             "designation": str(item.get("designation") or ""),
             "designations": str(item.get("designations") or ""),
             "location": str(item.get("location") or ""),
@@ -1171,14 +1274,32 @@ def load_company_poc_checkpoint(job_dir: Path | str) -> tuple[list[CompanyPoc], 
     value = read_json(Path(job_dir) / "checkpoint.json", default={})
     if not isinstance(value, dict):
         return [], []
-    pocs = filter_company_pocs([_poc_from_data(item) for item in value.get("pocs", [])])
+    config = read_json(Path(job_dir) / "config.json", default={})
+    companies = _strings(config.get("companies")) if isinstance(config, dict) else []
+    pocs = filter_company_pocs(
+        [_poc_from_data(item) for item in value.get("pocs", [])],
+        profiles_by_name(companies),
+    )
     return pocs, list(value.get("rejections", []))
 
 
-def filter_company_pocs(pocs: list[CompanyPoc]) -> list[CompanyPoc]:
+def filter_company_pocs(
+    pocs: list[CompanyPoc],
+    profiles: dict[str, CompanyProfile] | None = None,
+) -> list[CompanyPoc]:
+    profiles = profiles or {}
+
+    def company_ok(poc: CompanyPoc) -> bool:
+        profile = profiles.get(normalize_text(poc.requested_company)) or resolve_company(
+            poc.requested_company
+        )
+        return company_matches(poc.company, poc.requested_company) or bool(
+            company_profile_strength(poc.company, profile)
+        )
+
     filtered = [
         poc for poc in pocs
-        if company_matches(poc.company, poc.requested_company)
+        if company_ok(poc)
         and (
             role_matches(poc.designation, [poc.requested_designation])
             or _best_role([poc.designation], [poc.requested_designation])[0]
@@ -1385,6 +1506,7 @@ def _match_candidate(
     include_terms: list[str] | None = None,
     exclude_terms: list[str] | None = None,
     strict_location: bool = False,
+    profile: CompanyProfile | None = None,
 ) -> tuple[CompanyPoc | None, str]:
     name = clean_spaces(candidate.name)
     if not _valid_name(name):
@@ -1397,10 +1519,18 @@ def _match_candidate(
         return None, "excluded_terms"
     if include_terms and not all(term_in_text(match_text, term) for term in include_terms):
         return None, "required_terms"
+    profile = profile or resolve_company(company)
     parsed_company = clean_spaces(candidate.company)
-    company_strength = company_match_strength(parsed_company, company)
-    if not company_strength or _different_company_same_word(parsed_company, company):
+    if profile.exclude and any_term_in_text(f"{parsed_company} {candidate.title}", list(profile.exclude)):
         return None, "company_mismatch"
+    company_strength = company_profile_strength(parsed_company, profile)
+    if not company_strength:
+        # The parser often leaves the company "Unknown" (or picks up page noise)
+        # when the headline itself names the current employer.
+        rescued = headline_company(candidate.title or "", profile)
+        if not rescued:
+            return None, "company_mismatch"
+        parsed_company, company_strength = rescued, 1
     requested_designations = (
         unique_terms(designation) if isinstance(designation, list) else [designation]
     )
@@ -1465,6 +1595,25 @@ _COMPANY_SUFFIX_TOKENS = {
     "solutions", "systems", "services", "digital", "platforms", "platform", "fintech",
     "online", "india", "international", "holdings",
 }
+
+
+def company_profile_strength(actual: str, profile: CompanyProfile) -> int:
+    """Best match of a parsed employer against the company or any of its aliases."""
+    best = 0
+    for name in profile.names:
+        strength = company_match_strength(actual, name)
+        if strength and not _different_company_same_word(actual, name):
+            best = max(best, strength)
+    return best
+
+
+def _task_profile(task: dict[str, Any]) -> CompanyProfile:
+    aliases = [
+        alias for alias in str(task.get("company_aliases") or "").split(TASK_DESIGNATION_SEPARATOR)
+        if alias.strip()
+    ]
+    line = " | ".join([str(task.get("company") or ""), *aliases])
+    return resolve_company(line)
 
 
 def _different_company_same_word(actual: str, requested: str) -> bool:

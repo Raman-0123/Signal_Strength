@@ -52,6 +52,13 @@ class VerifiedLead:
     # region / city_mention / unknown. Lets the verified list stay sortable by
     # location precision even though near-matches are now accepted.
     location_tier: str = ""
+    # Quality signals (see lead_quality.py) used by strict gates and UI filters.
+    company_tier: str = ""
+    followers: int | None = None
+    flags: str = ""
+    company_source: str = ""
+    company_followers: int | None = None
+    company_size: str = ""
 
 
 @dataclass(frozen=True)
@@ -92,6 +99,15 @@ class ScrapeConfig:
     exclude_terms: list[str] = field(default_factory=list)
     query_mode: str = "Balanced"
     existing_files: list[Path] = field(default_factory=list)
+    # Strict verification. All off by default; the UI turns them on.
+    require_named_company: bool = False
+    reject_fractional_roles: bool = False
+    location_precision: str = "any"  # exact | near | any
+    minimum_followers: int = 0
+    require_known_company: bool = False
+    enrich_unknown_companies: bool = False
+    enrichment_limit: int = 60
+    minimum_company_followers: int = 0
 
 
 @dataclass

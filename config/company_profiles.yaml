@@ -1,0 +1,136 @@
+# Company-wise query refinement for the Company + Designation POC Finder.
+#
+#   aliases  – how employees write the employer on LinkedIn. The canonical name
+#              plus the first 2 aliases are OR-ed into every search; ALL aliases
+#              count as a company match during validation. Put the most common
+#              LinkedIn spelling first.
+#   exclude  – look-alike companies that share a word. Added as -"term" to the
+#              query and rejected during validation.
+#   titles   – the company's own title conventions, per function family
+#              (marketing covers marketing/brand/growth/communications/demand gen).
+#              They run as ONE extra search per company, on top of the selected
+#              designations, and only when a role from that family is selected.
+#
+# Quick one-off aliases can also be typed in the UI:  Company | alias | alias
+# A company not listed here still works – it just searches its typed name only.
+
+companies:
+
+  # ── Banks / financial services (titles carry the corporate rank) ───────────
+  JPMorgan Chase:
+    aliases: [JPMorgan Chase & Co., J.P. Morgan, JPMorganChase, JP Morgan Chase]
+    titles:
+      marketing: [Executive Director Marketing, Vice President Marketing, Managing Director Marketing, Marketing Lead]
+
+  Goldman Sachs:
+    aliases: [Goldman Sachs Services, Goldman Sachs India]
+    titles:
+      marketing: [Vice President Marketing, Managing Director Marketing, Marketing Lead]
+
+  Wells Fargo:
+    aliases: [Wells Fargo India, Wells Fargo International Solutions]
+    titles:
+      marketing: [Executive Director Marketing, SVP Marketing, Marketing Director]
+
+  # ── Tech MNCs with large Bengaluru centres ──────────────────────────────────
+  Walmart Global Tech:
+    aliases: [Walmart Global Tech India, WM Global Technology Services, Walmart]
+    titles:
+      marketing: [Senior Director Marketing, Director Marketing, Marketing Lead]
+
+  Cisco:
+    aliases: [Cisco Systems, Cisco India]
+    titles:
+      marketing: [Marketing Leader, Senior Director Marketing, Head of Marketing India]
+
+  Nutanix:
+    aliases: [Nutanix India]
+    titles:
+      marketing: [Head of Marketing India, Marketing Director India and SAARC, Field Marketing Director]
+
+  Cohesity:
+    aliases: [Cohesity India]
+    titles:
+      marketing: [Head of Marketing India, Field Marketing Director, Marketing Director APJ]
+
+  LG Soft India:
+    aliases: [LG Soft India Private Limited, LG Electronics]
+
+  Radisys:
+    aliases: [Radisys India Limited, Radisys Corporation]
+
+  # ── IT services / consulting (MD / AVP titles) ──────────────────────────────
+  Accenture:
+    aliases: [Accenture Song, Accenture in India]
+    titles:
+      marketing: [Managing Director Marketing, Marketing + Communications Lead, Marketing Lead, Senior Manager Marketing]
+
+  Capgemini:
+    aliases: [Capgemini India, Capgemini Engineering, Capgemini Invent]
+    titles:
+      marketing: [Marketing Head, Director Marketing, Vice President Marketing and Communications]
+
+  Cognizant:
+    aliases: [Cognizant Technology Solutions]
+    titles:
+      marketing: [AVP Marketing, Associate Vice President Marketing, Senior Director Marketing]
+
+  Infosys:
+    aliases: [Infosys Limited, Infosys BPM, EdgeVerve]
+    titles:
+      marketing: [AVP Marketing, Associate Vice President Marketing, Head of Brand]
+
+  Wipro:
+    aliases: [Wipro Limited, Wipro Technologies]
+    exclude: [Wipro Consumer Care]
+    titles:
+      marketing: [AVP Marketing, General Manager Marketing, Head of Marketing]
+
+  frog:
+    aliases: [frog design, frog, part of Capgemini Invent]
+    exclude: [Blue Frog, Frog Cellsat]
+
+  Infiniti Research:
+    aliases: [Infiniti Research Limited, Technavio]
+
+  # ── Bengaluru consumer internet / fintech ───────────────────────────────────
+  Myntra:
+    aliases: [Myntra Designs]
+    titles:
+      marketing: [Head of Brand, Senior Director Marketing, Head Brand Marketing]
+
+  Flipkart:
+    aliases: [Flipkart Internet, Flipkart Group]
+    titles:
+      marketing: [Senior Director Marketing, Head of Brand, Associate Director Marketing]
+
+  Swiggy:
+    aliases: [Bundl Technologies, Swiggy Instamart]
+    titles:
+      marketing: [Head of Brand, Associate Director Marketing, Head of Growth Marketing]
+
+  PhonePe:
+    aliases: [PhonePe Group]
+    titles:
+      marketing: [Head of Brand, Senior Director Marketing, Head of Marketing]
+
+  Razorpay:
+    aliases: [Razorpay Software]
+    titles:
+      marketing: [Head of Brand, Director Marketing, Head of Growth]
+
+  Meesho:
+    aliases: [Fashnear Technologies]
+    titles:
+      marketing: [Head of Brand, Director Marketing]
+
+  CRED:
+    aliases: [Dreamplug Technologies]
+    exclude: [CredAvenue, Credit Suisse, Credila]
+    titles:
+      marketing: [Head of Brand, Head of Marketing]
+
+  Zerodha:
+    aliases: [Zerodha Broking]
+    titles:
+      marketing: [Head of Marketing, Head of Brand]
