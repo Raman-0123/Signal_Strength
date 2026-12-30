@@ -1013,11 +1013,48 @@ def job_monitor() -> None:
             width="stretch",
         )
 
-    if state == "failed":
-        worker_log = _worker_log_tail(job_dir)
-        if worker_log:
-            with st.expander("Technical details"):
-                st.code(worker_log, language="text")
+    console_lines: list[str] = [
+        f"[{datetime.now().strftime('%H:%M:%S')}] job={job_dir.name} state={state} phase={phase}",
+        f"[progress] {processed}/{total} · source={status.get('current_source') or '-'} · "
+        f"page={status.get('current_page') or '-'} · candidates={collected_count} · verified={len(result.leads)}",
+    ]
+    current_query = str(status.get("current_query") or "").strip()
+    if current_query:
+        console_lines.append(f"[query] {current_query}")
+    provider_outcomes = status.get("provider_outcomes") or {}
+    if isinstance(provider_outcomes, dict) and provider_outcomes:
+        for provider, stats in provider_outcomes.items():
+            if isinstance(stats, dict):
+                console_lines.append(
+                    f"[engine:{provider}] attempts={stats.get('attempts', 0)} "
+                    f"results={stats.get('results', 0)} empty={stats.get('empty_searches', 0)} "
+                    f"errors={stats.get('errors', 0)} challenges={stats.get('challenges', 0)}"
+                )
+    if errors:
+        console_lines.append(f"--- warnings / source errors ({len(errors)}) ---")
+        for err in errors:
+            console_lines.append(f"[WARN] {err}")
+    failed_searches = checkpoint.get("failed_searches") or []
+    if isinstance(failed_searches, list) and failed_searches:
+        console_lines.append(f"--- failed searches needing recovery ({len(failed_searches)}) ---")
+        for item in failed_searches[:25]:
+            if isinstance(item, dict):
+                console_lines.append(
+                    f"[RETRY] {item.get('source', '?')} · page={item.get('page', '?')} · "
+                    f"query={item.get('query', '')} · reason={item.get('reason', '')}"
+                )
+            else:
+                console_lines.append(f"[RETRY] {item}")
+    worker_log = _worker_log_tail(job_dir)
+    if worker_log:
+        console_lines.append("--- worker.log (tail) ---")
+        console_lines.append(worker_log)
+
+    with st.expander(
+        f"Live console ({len(errors)} warning(s))",
+        expanded=active or bool(errors) or state in {"failed", "completed_with_warnings"},
+    ):
+        st.code("\n".join(console_lines), language="bash")
 
 
 job_monitor()
