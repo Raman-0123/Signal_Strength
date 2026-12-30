@@ -995,14 +995,18 @@ class CompanyEnricher:
         self.used += 1
         if self.source is None:
             self.source = self.factory()
+        source = self.source
+        if source is None:
+            self.enabled = False
+            return []
         try:
             with JobHeartbeat(
                 self.path,
                 activity=activity,
-                current_source=getattr(self.source, "name", "lookup"),
+                current_source=getattr(source, "name", "lookup"),
                 current_query=query,
             ):
-                return list(self.source.search(query, max_results=8, headless=True))
+                return list(source.search(query, max_results=8, headless=True))
         except SourceError:
             self.enabled = False
             return []

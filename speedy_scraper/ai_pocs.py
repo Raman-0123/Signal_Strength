@@ -1163,7 +1163,9 @@ def run_location_job(
         if r.reject_reason in STRICT_REASONS:  # re-checked after the location lookups
             pocs.setdefault(r.key(), _with_location(AiPoc(**_poc_fields(r))))
         else:
-            rejected[r.key()] = _with_location(r)
+            rejected[r.key()] = RejectedPoc(
+                **{**_poc_fields(_with_location(r)), "reject_reason": r.reject_reason}
+            )
     headless = not bool(config.get("show_browser"))
     sources = (source_builder or build_sources)([str(config.get("lookup_source") or LOOKUP_SAME_BROWSER)])
     if config.get("manual_recovery_seconds"):

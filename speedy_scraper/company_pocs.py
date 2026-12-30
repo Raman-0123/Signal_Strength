@@ -142,7 +142,7 @@ class CompanyPoc:
 def build_company_poc_tasks(
     companies: list[str],
     designations: list[str],
-    locations: list[str] = None,
+    locations: list[str] | None = None,
     include_terms: list[str] | None = None,
     exclude_terms: list[str] | None = None,
     query_passes: int = 1,
@@ -784,7 +784,8 @@ def _provider_outcomes(value: object, source_names: list[str]) -> dict[str, dict
     raw = value if isinstance(value, dict) else {}
     outcomes: dict[str, dict[str, int]] = {}
     for name in unique_terms(source_names):
-        existing = raw.get(name) if isinstance(raw.get(name), dict) else {}
+        raw_existing = raw.get(name)
+        existing: dict[str, Any] = raw_existing if isinstance(raw_existing, dict) else {}
         outcomes[name] = {
             "attempts": int(existing.get("attempts") or 0),
             "successful_searches": int(existing.get("successful_searches") or 0),

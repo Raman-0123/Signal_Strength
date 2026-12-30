@@ -117,8 +117,11 @@ with st.form("ai_poc_form"):
         lookup_source = o1.radio(
             "Follow-up LinkedIn search uses",
             ["google_ai_mode", "ddgs"],
-            format_func=lambda v: "Google (same Chrome window)" if v == "google_ai_mode" else "DuckDuckGo (no captcha, weaker)",
+            index=1 if cloud_runtime else 0,
+            format_func=lambda v: "Google (same Chrome window)" if v == "google_ai_mode" else "DuckDuckGo (no captcha, cloud-safe)",
         )
+        if cloud_runtime:
+            o1.caption("Hosted mode: defaults to headless execution and DDGS follow-up lookups to avoid Google CAPTCHAs.")
         verify_locations = o1.checkbox(
             "Get each POC's location from their LinkedIn (one extra search per person)",
             value=True,

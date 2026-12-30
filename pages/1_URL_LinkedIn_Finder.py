@@ -22,6 +22,7 @@ from speedy_scraper.ui import (
     action_button_css,
     captcha_recovery_panel,
     download_gsheet,
+    is_streamlit_cloud,
     render_pending_manual_google_dialog,
 )
 from speedy_scraper.url_people_job import load_checkpoint_speakers
@@ -31,6 +32,7 @@ st.set_page_config(
     page_icon="◉",
     layout="wide",
 )
+cloud_runtime = is_streamlit_cloud()
 st.markdown(action_button_css(), unsafe_allow_html=True)
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -85,13 +87,20 @@ with st.form("url_people_form"):
         format_func=lambda v: source_labels[v],
         help="No LinkedIn login and no direct LinkedIn scraping.",
     )
-    headful = col_head.checkbox("Show browser", value=False, help="Keep Chrome window visible.")
+    headful = col_head.checkbox(
+        "Show browser",
+        value=False,
+        disabled=cloud_runtime,
+        help="Local only: keep Chrome window visible.",
+    )
     manual_recovery = col_recov.checkbox(
         "Manual CAPTCHA recovery",
         value=False,
-        disabled=not headful or "google_browser" not in sources,
-        help="Wait up to 180s for manual CAPTCHA solving.",
+        disabled=cloud_runtime or not headful or "google_browser" not in sources,
+        help="Local only: wait up to 180s for manual CAPTCHA solving.",
     )
+    if cloud_runtime:
+        st.caption("Hosted mode: headless execution is enforced automatically. DDGS is recommended for free cloud searches.")
     include_terms_text = st.text_area(
         "Required search terms — one per line",
         placeholder="e.g. fintech\nleadership",
@@ -154,8 +163,10 @@ if submitted:
             "source_url": urls[0],  # backward-compat
             "enrich_missing": enrich_missing,
             "sources": sources or list(DEFAULT_SOURCE_NAMES),
-            "browser_headless": not headful,
-            "google_manual_challenge_seconds": (180 if headful and manual_recovery else 0),
+            "browser_headless": cloud_runtime or not headful,
+            "google_manual_challenge_seconds": (
+                180 if (not cloud_runtime and headful and manual_recovery) else 0
+            ),
             "include_terms": _lines(include_terms_text),
             "exclude_terms": _lines(exclude_terms_text),
             "existing_files": [],
@@ -303,6 +314,26 @@ def job_monitor() -> None:
                 {"Status": "not_found", "Count": count_status(visible_all, "not_found")},
             ]
             st.dataframe(breakdown, use_container_width=True, hide_index=True)
+
+    # Live console (shows errors & worker.log on hosted/local runs)
+    log_path = job_dir / "worker.log"
+    source_errors = [str(item) for item in (status.get("source_errors") or [])]
+    log_tail = ""
+    try:
+        if log_path.is_file():
+            log_tail = log_path.read_text(encoding="utf-8", errors="replace")[-4000:].strip()
+    except OSError:
+        log_tail = ""
+    if source_errors or log_tail:
+        lines = [f"[WARN] {e}" for e in source_errors]
+        if log_tail:
+            lines.append("--- worker.log (tail) ---")
+            lines.append(log_tail)
+        with st.expander(
+            f"Live console ({len(source_errors)} warning(s))",
+            expanded=bool(source_errors) or state in {"failed", "completed_with_warnings"},
+        ):
+            st.code("\n".join(lines), language="bash")
 
     # Downloads
     csv_path = Path(str(status.get("csv_path") or ""))

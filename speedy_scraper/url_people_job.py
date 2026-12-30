@@ -73,7 +73,7 @@ def run_url_people_job(
             existing_urls = load_existing_urls(existing_files)
             existing_people = load_existing_people_keys(existing_files)
             seen_people: set[str] = set()
-            speakers: list[EventSpeaker] = []
+            speakers = []
             extraction_errors: list[str] = []
             for url in source_urls:
                 update_status(

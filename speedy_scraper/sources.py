@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import random
 import re
+import shutil
 import time
 import urllib.parse
 from collections.abc import Callable
@@ -39,6 +40,36 @@ def _is_google_source(name: str) -> bool:
     return str(name or "") in GOOGLE_SOURCES
 
 
+def _system_chromium_path() -> str | None:
+    """Locate a system-installed Chromium/Chrome binary (e.g. on Streamlit Cloud)."""
+    for candidate in ("chromium", "chromium-browser", "google-chrome"):
+        found = shutil.which(candidate)
+        if found:
+            return found
+    return None
+
+
+def _launch_with_fallback(launcher: Any, *, options: dict[str, Any], channel: str | None) -> Any:
+    """Try requested channel, then Playwright bundled Chromium, then system Chromium."""
+    attempts: list[dict[str, Any]] = [dict(options)]
+    if channel:
+        no_channel = {k: v for k, v in options.items() if k != "channel"}
+        attempts.append(no_channel)
+    system_bin = _system_chromium_path()
+    if system_bin:
+        sys_opts = {k: v for k, v in options.items() if k != "channel"}
+        sys_opts["executable_path"] = system_bin
+        attempts.append(sys_opts)
+    last_exc: Exception | None = None
+    for attempt in attempts:
+        try:
+            return launcher(**attempt)
+        except Exception as exc:
+            last_exc = exc
+    assert last_exc is not None
+    raise last_exc
+
+
 class _BrowserRuntime:
     """Own one Playwright driver per worker process and share it across sources."""
 
@@ -70,13 +101,11 @@ class _BrowserRuntime:
         options: dict[str, Any] = {"headless": headless, "args": args}
         if channel:
             options["channel"] = channel
-        try:
-            browser = self.playwright().chromium.launch(**options)
-        except Exception:
-            if not channel:
-                raise
-            options.pop("channel", None)
-            browser = self.playwright().chromium.launch(**options)
+        browser = _launch_with_fallback(
+            self.playwright().chromium.launch,
+            options=options,
+            channel=channel,
+        )
         self._browsers[key] = browser
         return browser
 
@@ -96,19 +125,13 @@ class _BrowserRuntime:
         }
         if channel:
             options["channel"] = channel
-        try:
-            return self.playwright().chromium.launch_persistent_context(
-                str(profile_dir),
-                **options,
-            )
-        except Exception:
-            if not channel:
-                raise
-            options.pop("channel", None)
-            return self.playwright().chromium.launch_persistent_context(
-                str(profile_dir),
-                **options,
-            )
+        return _launch_with_fallback(
+            lambda **kw: self.playwright().chromium.launch_persistent_context(
+                str(profile_dir), **kw
+            ),
+            options=options,
+            channel=channel,
+        )
 
     def close(self) -> None:
         for browser in self._browsers.values():
@@ -192,7 +215,7 @@ class DdgsSource(SearchSource):
         from ddgs import DDGS
 
         if self._client is None:
-            self._client = DDGS(timeout=20)
+            self._client = DDGS(timeout=12)
 
         last_error: Exception | None = None
         for backend in self.backends:
@@ -224,6 +247,10 @@ class DdgsSource(SearchSource):
                         return results
                 except Exception as exc:  # pragma: no cover - depends on live provider
                     last_error = exc
+                    msg = str(exc).lower()
+                    if any(tok in msg for tok in ("timed out", "timeout", "connection", "network")):
+                        # Don't burn more time retrying variants against an unreachable backend.
+                        break
         if last_error is None:
             return []
         # DDGS uses an exception for a normal zero-hit response on some
@@ -984,7 +1011,7 @@ def close_sources(sources: list[SearchSource]) -> None:
 def configure_google_challenge_wait(
     sources: list[SearchSource],
     timeout_seconds: int,
-    challenge_callback: Callable[[str, str, int, int], None] | None = None,
+    challenge_callback: Callable[[str, str, int, int], Any] | None = None,
 ) -> list[SearchSource]:
     """Enable the opt-in manual recovery window without changing source factories."""
     timeout = max(0, min(300, int(timeout_seconds)))
@@ -992,8 +1019,8 @@ def configure_google_challenge_wait(
         if _is_google_source(source.name) and hasattr(
             source, "manual_challenge_seconds"
         ):
-            source.manual_challenge_seconds = timeout
-            source.challenge_callback = challenge_callback
+            setattr(source, "manual_challenge_seconds", timeout)
+            setattr(source, "challenge_callback", challenge_callback)
     return sources
 
 

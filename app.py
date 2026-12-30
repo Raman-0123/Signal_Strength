@@ -32,8 +32,11 @@ from speedy_scraper.taxonomy import load_location_taxonomy, load_role_taxonomy
 from speedy_scraper.ui import (
     action_button_css,
     download_gsheet,
+    is_streamlit_cloud,
     prepare_failed_search_retry,
 )
+
+cloud_runtime = is_streamlit_cloud()
 
 st.set_page_config(
     page_title="Speedy Scraper · Public Lead Finder",
@@ -490,10 +493,12 @@ with st.form("public_lead_search", clear_on_submit=False):
     browser_left, browser_right = st.columns(2)
     show_browser = browser_left.checkbox(
         "Show browser windows",
-        value=True,
-        disabled=not browser_selected,
-        help="Useful for completing Google or DuckDuckGo verification prompts locally.",
+        value=not cloud_runtime,
+        disabled=cloud_runtime or not browser_selected,
+        help="Local only: Streamlit Cloud cannot display a Chrome window.",
     )
+    if cloud_runtime:
+        st.caption("Hosted mode: headless execution is enforced automatically. Prefer DDGS for fast free searches.")
     corroborate = browser_right.checkbox(
         "Require two-engine confirmation",
         value=False,
@@ -601,9 +606,9 @@ if submitted:
             "max_pages_per_query": int(search_pages),
             "source_failure_limit": 2,
             "candidate_pool_multiplier": 2,
-            "browser_headless": not bool(show_browser and browser_selected),
+            "browser_headless": cloud_runtime or not bool(show_browser and browser_selected),
             "google_manual_challenge_seconds": (
-                60 if show_browser and "google_browser" in search_sources else 0
+                60 if (not cloud_runtime and show_browser and "google_browser" in search_sources) else 0
             ),
             "require_target_company": bool(companies and strict_company),
             "minimum_confidence": 80,

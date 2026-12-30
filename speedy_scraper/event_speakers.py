@@ -1025,7 +1025,7 @@ def _sibling_context(anchor) -> tuple[str, str, str]:
         if tag in {"h1", "h2", "h3", "h4", "h5", "strong"}:
             # Next speaker block starts here — stop
             break
-        text = getattr(sib, "get_text", lambda **_: str(sib))(' ', strip=True)
+        text = getattr(sib, "get_text", lambda *_a, **_kw: str(sib))(' ', strip=True)
         if isinstance(text, str) and text:
             after_text.append(text)
 
