@@ -36,3 +36,10 @@ jobs:
 
       - name: Run tests
         run: pytest
+
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image and verify Chromium launches
+        run: docker build -t speedy-scraper:ci .

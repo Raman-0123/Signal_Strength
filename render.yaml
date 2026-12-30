@@ -1,0 +1,15 @@
+# Paid service and disk: review Render's estimate before deploying.
+services:
+  - type: web
+    name: speedy-scraper
+    runtime: docker
+    plan: standard
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /_stcore/health
+    envVars:
+      - key: SPEEDY_HEADLESS
+        value: "1"
+    disk:
+      name: scraper-exports
+      mountPath: /app/exports
+      sizeGB: 1

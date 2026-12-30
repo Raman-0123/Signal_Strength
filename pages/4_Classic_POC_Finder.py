@@ -177,7 +177,7 @@ with st.form("company_poc_form"):
         "Show browser windows (local only)",
         value=False,
         disabled=cloud_runtime,
-        help="Streamlit Cloud workers cannot expose a remote Chrome window to your computer.",
+        help="Hosted workers cannot expose a remote Chrome window to your computer.",
     )
     manual_google_recovery = st.checkbox(
         "Manual Google recovery (wait up to 180 seconds)",

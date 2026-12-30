@@ -15,6 +15,7 @@ from bs4 import BeautifulSoup
 
 from speedy_scraper.linkedin import normalize_linkedin_url
 from speedy_scraper.models import SearchPage, SearchResult
+from speedy_scraper.runtime import requires_headless
 from speedy_scraper.text import clean_spaces
 
 
@@ -51,6 +52,9 @@ def _system_chromium_path() -> str | None:
 
 def _launch_with_fallback(launcher: Any, *, options: dict[str, Any], channel: str | None) -> Any:
     """Try requested channel, then Playwright bundled Chromium, then system Chromium."""
+    options = dict(options)
+    if requires_headless():
+        options["headless"] = True
     attempts: list[dict[str, Any]] = [dict(options)]
     if channel:
         no_channel = {k: v for k, v in options.items() if k != "channel"}
@@ -67,6 +71,18 @@ def _launch_with_fallback(launcher: Any, *, options: dict[str, Any], channel: st
         except Exception as exc:
             last_exc = exc
     assert last_exc is not None
+    details = str(last_exc)
+    if any(marker in details.lower() for marker in (
+        "executable doesn't exist", "error while loading shared libraries",
+        "host system is missing dependencies",
+    )):
+        raise SourceError(
+            "Browser installation is incomplete. Install Chromium and its Linux libraries "
+            "in the deployment build with `python -m playwright install --with-deps chromium`, "
+            "then rebuild/redeploy. This is a browser setup error, not a CAPTCHA. "
+            f"Original error: {details}",
+            disable_source=True,
+        ) from last_exc
     raise last_exc
 
 
@@ -380,6 +396,7 @@ class BrowserSearchSource(SearchSource):
         max_results: int,
         headless: bool = True,
     ) -> SearchPage:
+        headless = headless or requires_headless()
         if self._disabled_reason:
             raise SourceError(self._disabled_reason, disable_source=True, challenge=True)
         page_number = max(1, int(page))
@@ -406,6 +423,9 @@ class BrowserSearchSource(SearchSource):
             except Exception:
                 page_obj.wait_for_timeout(350)
             html = _safe_page_content(page_obj)
+        except SourceError:
+            self.close()
+            raise
         except Exception as exc:  # pragma: no cover - browser/network dependent
             self.close()
             raise SourceError(f"{self.name} browser search failed: {exc}") from exc
@@ -733,6 +753,7 @@ class GoogleAiModeSource(BrowserSearchSource):
         self.last_answer_text = ""
         if page > 1:
             return SearchPage(results=[], page=page, has_next=False)
+        headless = headless or requires_headless()
         if self._disabled_reason:
             raise SourceError(self._disabled_reason, disable_source=True, challenge=True)
         url = self.ai_mode_url.format(query=urllib.parse.quote_plus(query))
@@ -742,6 +763,9 @@ class GoogleAiModeSource(BrowserSearchSource):
             page_obj.goto(url, wait_until="domcontentloaded", timeout=45000)
             self._accept_google_consent(page_obj)
             html, text = _wait_for_ai_mode_answer(page_obj)
+        except SourceError:
+            self.close()
+            raise
         except Exception as exc:  # pragma: no cover - browser/network dependent
             self.close()
             raise SourceError(f"{self.name} browser search failed: {exc}") from exc

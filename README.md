@@ -116,3 +116,53 @@ Use Speedy Scraper only with publicly available information and in compliance wi
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Hosted browsers and background jobs
+
+Chromium needs both its browser download and Linux shared libraries. The Docker
+build installs both with `python -m playwright install --with-deps chromium`,
+then actually launches Chromium to catch installation problems before deployment.
+Codespaces runs the same installation and launch check on container creation.
+For an existing Codespace, run `sh scripts/setup_codespaces.sh` once, or rebuild it.
+
+### Render
+
+1. Push these files to your GitHub repository.
+2. In Render, select **New → Blueprint**, connect the repository, and use `render.yaml`.
+3. Review the cost before creating the service: this blueprint requests a **paid
+   Standard web service** and a **1 GB persistent disk**. It does not deploy for free.
+4. After deployment, open the app URL and start a small browser search. The health
+   endpoint is `/_stcore/health`; deployment logs include the Chromium launch check.
+
+The Streamlit app already starts detached job subprocesses. They continue when
+you close your browser tab, provided the server remains running. Deploy the app
+and workers together as this single service; there is no separate queue consumer
+for a Render Background Worker service. The disk at `/app/exports` preserves job
+checkpoints, logs, and exports. Browser cookies under `/app/data` are disposable.
+After a server restart or redeploy, use the app's Resume/Retry controls for
+interrupted jobs; they are **not automatically restarted**. Keep one instance
+because job state and process IDs are local to that instance.
+
+Render's free services [sleep after 15 minutes without inbound traffic and lose
+local files on restart](https://render.com/docs/free). They cannot provide permanent
+background scraping or persistent checkpoints. For a free preview only, change
+`plan` to `free` and remove the `disk` block, then download results before leaving.
+
+### Run the same deployment locally
+
+```bash
+docker build -t speedy-scraper .
+docker run -d --name speedy-scraper --restart unless-stopped \
+  -p 8501:8501 -v speedy-exports:/app/exports speedy-scraper
+```
+
+Open `http://localhost:8501`. Docker must remain running for background jobs.
+`SPEEDY_HEADLESS=1` is set in the image; Render, Codespaces, and Linux hosts without
+a display also enforce headless mode, including retries of older saved jobs.
+
+Browser installation does not guarantee search-provider access. Google and other
+providers can still return challenges, rate limits, or empty results. Google AI
+Mode requires Google access and cannot be replaced by DDGS while preserving AI
+answers. Use another provider in the Lead/Classic finder or local manual recovery
+when Google blocks a hosted request. Missing libraries are reported separately
+from actual challenges.

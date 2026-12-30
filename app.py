@@ -416,7 +416,7 @@ st.markdown(
 )
 st.markdown(
     """
-    <div class="google-note"><strong>Choose the search engines.</strong><span>DDGS runs without a browser. Browser providers can stay visible so you can complete a verification prompt if one appears.</span></div>
+    <div class="google-note"><strong>Choose the search engines.</strong><span>DDGS runs without a browser. Hosted browser searches run headlessly on the server. Visible windows and manual verification are available when running locally.</span></div>
     """,
     unsafe_allow_html=True,
 )
@@ -495,7 +495,7 @@ with st.form("public_lead_search", clear_on_submit=False):
         "Show browser windows",
         value=not cloud_runtime,
         disabled=cloud_runtime or not browser_selected,
-        help="Local only: Streamlit Cloud cannot display a Chrome window.",
+        help="Local only: hosted servers cannot display a Chrome window.",
     )
     if cloud_runtime:
         st.caption("Hosted mode: headless execution is enforced automatically. Prefer DDGS for fast free searches.")

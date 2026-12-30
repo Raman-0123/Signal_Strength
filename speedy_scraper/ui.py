@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import urllib.request
 from pathlib import Path
 from typing import Any
 
 import streamlit as st
+
+from speedy_scraper.runtime import requires_headless
 
 
 def action_button_css() -> str:
@@ -303,8 +304,8 @@ def enable_manual_recovery(job_dir: Path, *, extra_sources: list[str] | None = N
 
 
 def is_streamlit_cloud() -> bool:
-    """Detect the hosted Streamlit runtime without making local recovery unavailable."""
-    if any(key in os.environ for key in ("STREAMLIT_SHARING_MODE", "STREAMLIT_CLOUD")):
+    """Compatibility helper: detect any runtime requiring headless browsers."""
+    if requires_headless():
         return True
     try:
         host = str(st.context.headers.get("host") or "").lower()

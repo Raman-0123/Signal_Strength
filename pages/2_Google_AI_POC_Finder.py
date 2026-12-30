@@ -118,10 +118,10 @@ with st.form("ai_poc_form"):
             "Follow-up LinkedIn search uses",
             ["google_ai_mode", "ddgs"],
             index=1 if cloud_runtime else 0,
-            format_func=lambda v: "Google (same Chrome window)" if v == "google_ai_mode" else "DuckDuckGo (no captcha, cloud-safe)",
+            format_func=lambda v: "Google (same Chrome window)" if v == "google_ai_mode" else "DDGS (browser-free follow-up)",
         )
         if cloud_runtime:
-            o1.caption("Hosted mode: defaults to headless execution and DDGS follow-up lookups to avoid Google CAPTCHAs.")
+            o1.caption("Hosted mode: Google AI runs headlessly; DDGS handles follow-up lookups. Providers may still require verification or rate-limit requests.")
         verify_locations = o1.checkbox(
             "Get each POC's location from their LinkedIn (one extra search per person)",
             value=True,

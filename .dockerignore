@@ -1,0 +1,16 @@
+.git
+.venv*
+**/__pycache__
+*.pyc
+.pytest_cache
+.mypy_cache
+.ruff_cache
+*.egg-info
+.env
+.env.*
+.streamlit/secrets.toml
+data
+exports
+archive
+config/ui_preferences.json
+.DS_Store

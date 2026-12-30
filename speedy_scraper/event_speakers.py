@@ -263,9 +263,12 @@ def fetch_rendered_people_html(source_url: str, *, headless: bool = True) -> str
     context = None
     try:
         playwright = sync_playwright().start()
-        browser = playwright.chromium.launch(
-            headless=headless,
-            args=["--disable-blink-features=AutomationControlled"],
+        from speedy_scraper.sources import _launch_with_fallback
+
+        browser = _launch_with_fallback(
+            playwright.chromium.launch,
+            options={"headless": headless, "args": ["--disable-dev-shm-usage"]},
+            channel=None,
         )
         context = browser.new_context(
             user_agent="Mozilla/5.0 AppleWebKit/537.36 Chrome/124 Safari/537.36",
