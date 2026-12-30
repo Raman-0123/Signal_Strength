@@ -11,51 +11,67 @@ import streamlit as st
 
 
 def action_button_css() -> str:
-    """Shared GitHub-inspired design tokens and semantic action styles."""
+    """ChatGPT-toned neutral workspace styling with a subtle dotted background."""
     return """
     <style>
     :root {
-        --gh-bg:#ffffff;
-        --gh-surface:#f6f8fa;
-        --gh-border:#d0d7de;
-        --gh-border-muted:#d8dee4;
-        --gh-ink:#1f2328;
-        --gh-muted:#656d76;
-        --gh-accent:#0969da;
-        --gh-accent-soft:#ddf4ff;
-        --action-run:#1f883d;
-        --action-run-hover:#1a7f37;
-        --action-stop:#cf222e;
-        --action-stop-hover:#a40e26;
-        --action-resume:#0969da;
-        --action-resume-hover:#0550ae;
-        --action-refresh:#57606a;
-        --action-refresh-hover:#424a53;
+        --bg:#ffffff;
+        --dot:#dcdcdc;
+        --surface:#ffffff;
+        --subtle:#f7f7f8;
+        --border:#e5e5e5;
+        --border-strong:#d4d4d8;
+        --ink:#0d0d0d;
+        --muted:#6b6b6b;
+        --action-run:#0d0d0d;
+        --action-run-hover:#262626;
+        --action-stop:#dc2626;
+        --action-stop-hover:#b91c1c;
+        --action-resume:#0d0d0d;
+        --action-resume-hover:#2d2d2d;
+        --action-refresh:#525252;
+        --action-refresh-hover:#3f3f46;
         --action-text:#ffffff;
-        --action-focus:#0969da;
+        --action-focus:#0d0d0d;
     }
     html, body, [class*="css"] {
-        font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif!important;
+        font-family:"Söhne","Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif!important;
+    }
+    [data-testid="stAppViewContainer"] {
+        background-color:var(--bg)!important;
+        background-image:radial-gradient(var(--dot) 1px, transparent 1px)!important;
+        background-size:22px 22px!important;
+        color:var(--ink)!important;
+    }
+    [data-testid="stHeader"] {
+        background:rgba(255,255,255,.88)!important;
+        backdrop-filter:blur(8px)!important;
+        border-bottom:1px solid var(--border)!important;
     }
     [data-testid="stSidebar"] {
-        background:var(--gh-surface)!important;
-        border-right:1px solid var(--gh-border)!important;
+        background:var(--subtle)!important;
+        border-right:1px solid var(--border)!important;
+    }
+    [data-testid="stMainBlockContainer"] {
+        max-width:1160px!important;
+        padding-top:1.75rem!important;
+        padding-bottom:3rem!important;
     }
     [data-testid="stButton"] button,
     [data-testid="stFormSubmitButton"] button,
     [data-testid="stDownloadButton"] button {
-        border:1px solid rgba(31,35,40,.15)!important;
-        border-radius:6px!important;
-        font-weight:600!important;
-        font-size:14px!important;
-        min-height:2.4rem!important;
-        box-shadow:0 1px 0 rgba(31,35,40,.04)!important;
-        transition:background .12s ease, border-color .12s ease, box-shadow .12s ease!important;
+        border:1px solid var(--border-strong)!important;
+        border-radius:8px!important;
+        font-weight:500!important;
+        font-size:13.5px!important;
+        min-height:2.3rem!important;
+        box-shadow:none!important;
+        transition:background .12s ease, border-color .12s ease!important;
     }
     [data-testid="stButton"] button:hover,
     [data-testid="stFormSubmitButton"] button:hover,
     [data-testid="stDownloadButton"] button:hover {
-        box-shadow:0 1px 3px rgba(31,35,40,.12)!important;
+        border-color:#a3a3a3!important;
     }
     [data-testid="stButton"] button:focus-visible,
     [data-testid="stFormSubmitButton"] button:focus-visible,
@@ -64,68 +80,95 @@ def action_button_css() -> str:
         outline-offset:2px!important;
     }
     [data-testid="stForm"] {
-        background:var(--gh-bg)!important;
-        border:1px solid var(--gh-border)!important;
-        border-radius:6px!important;
-        padding:20px 22px!important;
+        background:var(--surface)!important;
+        border:1px solid var(--border)!important;
+        border-radius:12px!important;
+        padding:22px 24px!important;
+        box-shadow:0 1px 2px rgba(0,0,0,.03)!important;
     }
     [data-testid="stMetric"] {
-        background:var(--gh-surface)!important;
-        border:1px solid var(--gh-border)!important;
-        border-radius:6px!important;
+        background:var(--surface)!important;
+        border:1px solid var(--border)!important;
+        border-radius:10px!important;
         padding:12px 16px!important;
+        box-shadow:none!important;
     }
     [data-testid="stMetricLabel"] {
-        color:var(--gh-muted)!important;
+        color:var(--muted)!important;
         font-size:12px!important;
-        font-weight:600!important;
+        font-weight:500!important;
     }
     [data-testid="stMetricValue"] {
-        color:var(--gh-ink)!important;
-        font-size:24px!important;
+        color:var(--ink)!important;
+        font-size:22px!important;
         font-weight:600!important;
+        letter-spacing:-.02em!important;
     }
     [data-baseweb="input"], [data-baseweb="textarea"], [data-baseweb="select"] {
-        border-radius:6px!important;
+        border-radius:8px!important;
     }
     .stAlert {
-        border-radius:6px!important;
+        border-radius:10px!important;
     }
     .stTabs [data-baseweb="tab-list"] {
-        gap:4px;
-        border-bottom:1px solid var(--gh-border);
+        gap:2px;
+        border-bottom:1px solid var(--border);
     }
     .stTabs [data-baseweb="tab"] {
+        font-size:13.5px;
         font-weight:500;
-        padding:8px 14px;
-        border-radius:6px 6px 0 0;
+        padding:8px 12px;
+        color:var(--muted);
     }
     .stTabs [aria-selected="true"] {
-        color:var(--gh-ink)!important;
+        color:var(--ink)!important;
+        border-bottom:2px solid var(--ink)!important;
+    }
+    .page-head {
+        border-bottom:1px solid var(--border);
+        padding-bottom:14px;
+        margin-bottom:20px;
+    }
+    .page-head h1 {
+        margin:0 0 4px!important;
+        font-size:24px!important;
+        line-height:1.25!important;
         font-weight:600!important;
+        letter-spacing:-.02em!important;
+        color:var(--ink)!important;
+    }
+    .page-head p {
+        margin:0!important;
+        font-size:14px!important;
+        color:var(--muted)!important;
+        max-width:720px!important;
     }
     footer { visibility:hidden; }
     .st-key-lead-run-action button,
     .st-key-url-run-action button,
     .st-key-company-run-action button {
         background:var(--action-run)!important;
+        border-color:var(--action-run)!important;
         color:var(--action-text)!important;
     }
     .st-key-lead-run-action button:hover,
     .st-key-url-run-action button:hover,
     .st-key-company-run-action button:hover {
         background:var(--action-run-hover)!important;
+        border-color:var(--action-run-hover)!important;
     }
     .st-key-lead-stop-action button,
     .st-key-url-stop-action button,
     .st-key-company-stop-action button {
         background:var(--action-stop)!important;
+        border-color:var(--action-stop)!important;
         color:var(--action-text)!important;
     }
     .st-key-lead-stop-action button:hover,
     .st-key-url-stop-action button:hover,
     .st-key-company-stop-action button:hover {
         background:var(--action-stop-hover)!important;
+        border-color:var(--action-stop-hover)!important;
     }
     .st-key-lead-resume-action button,
     .st-key-lead-network-retry-action button,
@@ -135,6 +178,7 @@ def action_button_css() -> str:
     .st-key-company-resume-action button,
     [class*="st-key-"][class*="captcha_recovery"] button {
         background:var(--action-resume)!important;
+        border-color:var(--action-resume)!important;
         color:var(--action-text)!important;
     }
     .st-key-lead-resume-action button:hover,
@@ -145,48 +189,52 @@ def action_button_css() -> str:
     .st-key-company-resume-action button:hover,
     [class*="st-key-"][class*="captcha_recovery"] button:hover {
         background:var(--action-resume-hover)!important;
+        border-color:var(--action-resume-hover)!important;
     }
     .st-key-lead-refresh-action button,
     .st-key-url-refresh-action button,
     .st-key-company-refresh-action button {
-        background:var(--action-refresh)!important;
-        color:var(--action-text)!important;
+        background:var(--surface)!important;
+        border-color:var(--border-strong)!important;
+        color:var(--ink)!important;
     }
     .st-key-lead-refresh-action button:hover,
     .st-key-url-refresh-action button:hover,
     .st-key-company-refresh-action button:hover {
-        background:var(--action-refresh-hover)!important;
+        background:var(--subtle)!important;
     }
     .st-key-company-delete-job-action button,
     .st-key-company-confirm-delete-action button,
     .st-key-lead-delete-job-action button,
     .st-key-lead-confirm-delete-action button {
-        background:var(--action-stop)!important;
-        color:var(--action-text)!important;
+        background:var(--surface)!important;
+        border-color:#fca5a5!important;
+        color:var(--action-stop)!important;
     }
     .st-key-company-delete-job-action button:hover,
     .st-key-company-confirm-delete-action button:hover,
     .st-key-lead-delete-job-action button:hover,
     .st-key-lead-confirm-delete-action button:hover {
-        background:var(--action-stop-hover)!important;
+        background:#fef2f2!important;
+        border-color:var(--action-stop)!important;
     }
     .st-key-company-clear-jobs-action button,
     .st-key-company-confirm-clear-action button,
     .st-key-lead-clear-jobs-action button,
     .st-key-lead-confirm-clear-action button {
-        background:#9a6700!important;
-        color:var(--action-text)!important;
+        background:var(--surface)!important;
+        border-color:var(--border-strong)!important;
+        color:#525252!important;
     }
     .st-key-company-clear-jobs-action button:hover,
     .st-key-company-confirm-clear-action button:hover,
     .st-key-lead-clear-jobs-action button:hover,
     .st-key-lead-confirm-clear-action button:hover {
-        background:#7d5400!important;
+        background:var(--subtle)!important;
+        border-color:#a3a3a3!important;
     }
     button:disabled {
-        opacity:.5!important;
-        transform:none!important;
-        box-shadow:none!important;
+        opacity:.45!important;
     }
     </style>
     """

@@ -49,93 +49,72 @@ st.markdown(action_button_css(), unsafe_allow_html=True)
 st.markdown(
     """
     <style>
-    :root {
-        --oi-ink:#1f2328;
-        --oi-muted:#656d76;
-        --oi-paper:#ffffff;
-        --oi-card:#f6f8fa;
-        --oi-line:#d0d7de;
-        --oi-green:#1f883d;
-        --oi-blue:#0969da;
-        --oi-blue-soft:#ddf4ff;
-        --oi-red:#cf222e;
-    }
-    [data-testid="stAppViewContainer"] { background:var(--oi-paper); color:var(--oi-ink); }
-    [data-testid="stHeader"] { background:rgba(255,255,255,.94); border-bottom:1px solid #d8dee4; }
-    [data-testid="stMainBlockContainer"] { max-width:1240px; padding-top:1.6rem; }
     .oi-hero {
-        border:1px solid var(--oi-line);
-        border-radius:6px;
-        background:var(--oi-card);
-        padding:24px 28px;
+        border-bottom:1px solid #e5e7eb;
+        padding:0 0 14px;
         margin-bottom:20px;
     }
     .oi-eyebrow,.oi-micro {
-        color:var(--oi-blue);
+        color:#6b7280;
         font-size:12px;
-        font-weight:600;
-        letter-spacing:.04em;
-        text-transform:uppercase;
+        font-weight:500;
     }
     .oi-hero h1 {
-        max-width:800px;
-        margin:6px 0 4px;
-        font-size:clamp(26px,3.2vw,34px);
-        line-height:1.2;
+        margin:2px 0 4px;
+        font-size:24px;
+        line-height:1.25;
         font-weight:600;
         letter-spacing:-.02em;
-        color:var(--oi-ink);
+        color:#111827;
     }
-    .oi-hero p { max-width:760px; color:var(--oi-muted); margin:8px 0 0; font-size:15px; }
+    .oi-hero p { max-width:740px; color:#6b7280; margin:0; font-size:14px; }
     .oi-stages {
         display:grid;
         grid-template-columns:repeat(4,1fr);
-        border:1px solid var(--oi-line);
-        border-radius:6px;
-        background:var(--oi-card);
-        margin:18px 0;
+        border:1px solid #e5e7eb;
+        border-radius:8px;
+        background:#ffffff;
+        margin:16px 0;
         overflow:hidden;
     }
-    .oi-stage { padding:12px 16px; border-right:1px solid var(--oi-line); }
+    .oi-stage { padding:10px 14px; border-right:1px solid #e5e7eb; }
     .oi-stage:last-child { border-right:0; }
-    .oi-stage b { display:block; font-size:15px; font-weight:600; color:var(--oi-ink); }
-    .oi-stage span { color:var(--oi-muted); font-size:11px; font-weight:600; letter-spacing:.04em; }
+    .oi-stage b { display:block; font-size:14px; font-weight:600; color:#111827; }
+    .oi-stage span { color:#6b7280; font-size:11px; font-weight:500; }
     .oi-section {
         display:flex;
         justify-content:space-between;
         align-items:center;
-        border-bottom:1px solid var(--oi-line);
+        border-bottom:1px solid #e5e7eb;
         margin:24px 0 14px;
         padding-bottom:8px;
     }
-    .oi-section h2 { margin:0; font-size:20px; font-weight:600; color:var(--oi-ink); }
+    .oi-section h2 { margin:0; font-size:18px; font-weight:600; color:#111827; }
     .oi-note {
-        background:var(--oi-blue-soft);
-        border:1px solid #54aeff66;
-        border-left:3px solid var(--oi-blue);
+        background:#f3f4f6;
+        border:1px solid #e5e7eb;
         border-radius:6px;
-        padding:12px 15px;
+        padding:10px 14px;
         margin-bottom:16px;
-        color:var(--oi-ink);
-        font-size:14px;
+        color:#374151;
+        font-size:13.5px;
     }
     .oi-status {
         display:flex;
         justify-content:space-between;
-        gap:22px;
-        background:var(--oi-card);
-        border:1px solid var(--oi-line);
-        border-radius:6px;
-        color:var(--oi-ink);
-        padding:14px 18px;
+        gap:20px;
+        background:#ffffff;
+        border:1px solid #e5e7eb;
+        border-radius:8px;
+        color:#111827;
+        padding:12px 16px;
         margin:12px 0 16px;
     }
-    .oi-status small { color:var(--oi-muted); }
+    .oi-status small { color:#6b7280; }
     @media (max-width:760px) {
-        .oi-hero { padding:18px 16px; }
         .oi-stages { grid-template-columns:1fr 1fr; }
         .oi-stage:nth-child(2) { border-right:0; }
-        .oi-stage:nth-child(-n+2) { border-bottom:1px solid var(--oi-line); }
+        .oi-stage:nth-child(-n+2) { border-bottom:1px solid #e5e7eb; }
         .oi-status { flex-direction:column; }
     }
     </style>

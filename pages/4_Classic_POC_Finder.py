@@ -63,10 +63,9 @@ st.markdown(action_button_css(), unsafe_allow_html=True)
 
 st.markdown(
     """
-    <div style="border:1px solid #d0d7de;border-radius:6px;background:#f6f8fa;padding:20px 24px;margin-bottom:18px;">
-      <div style="color:#0969da;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;">Workflow · Targeted X-Ray Search</div>
-      <h1 style="margin:4px 0 6px;font-size:28px;font-weight:600;color:#1f2328;">Classic POC Finder (site: search)</h1>
-      <p style="margin:0;color:#656d76;font-size:14px;">Target exact companies and designations. Searches public results for personal LinkedIn profiles with alias support, look-alike exclusions, and strict verification.</p>
+    <div class="page-head">
+      <h1>Classic POC Finder</h1>
+      <p>Target specific companies and designations with site:linkedin.com/in search, alias matching, and look-alike exclusions.</p>
     </div>
     """,
     unsafe_allow_html=True,

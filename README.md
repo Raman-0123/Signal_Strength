@@ -97,6 +97,24 @@ Runtime outputs are written locally to `exports/jobs/` and are ignored by Git.
 
 ---
 
+## Deploy Free on Streamlit Community Cloud
+
+Speedy Scraper runs on the **free** Streamlit Community Cloud tier with zero paid APIs or databases:
+
+1. Push this repo to **GitHub** (make sure `exports/`, `data/`, and `.env` remain gitignored).
+2. Go to [share.streamlit.io](https://share.streamlit.io) and sign in with GitHub.
+3. Click **New app**, select your repo and branch (`main`), and set:
+   - **Main file path:** `app.py`
+   - **Python version:** `3.13` (matches `runtime.txt`)
+4. Click **Deploy**. Streamlit automatically installs `requirements.txt` and `packages.txt`.
+
+### Free Cloud Scraping Tips
+- Use **`ddgs`** (DuckDuckGo / Yahoo / Brave backends) as your default search source on Cloud — it is **free, requires no API keys, and needs no browser window**.
+- Cloud workers cannot open a visible Chrome window for manual CAPTCHA recovery; if a browser source is challenged, switch to `ddgs` or run the recovery step locally.
+- Streamlit Cloud storage is ephemeral across restarts — **download your CSV / Excel exports** when a job finishes.
+
+---
+
 ## Testing & Linting
 
 ```bash

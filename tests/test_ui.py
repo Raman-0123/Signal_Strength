@@ -18,9 +18,9 @@ def test_action_button_css_has_semantic_run_stop_and_recovery_states():
     assert "lead-network-retry-action" in css
     assert "lead-challenge-retry-action" in css
     assert "lead-verify-collected-action" in css
-    assert "--action-run:#1f883d" in css
-    assert "--action-stop:#cf222e" in css
-    assert "--action-resume:#0969da" in css
+    assert "--action-run:#0d0d0d" in css
+    assert "--action-stop:#dc2626" in css
+    assert "--action-resume:#0d0d0d" in css
 
 
 def test_lead_finder_container_keys_are_unique():

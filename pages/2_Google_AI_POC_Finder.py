@@ -43,10 +43,9 @@ cloud_runtime = is_streamlit_cloud()
 
 st.markdown(
     """
-    <div style="border:1px solid #d0d7de;border-radius:6px;background:#f6f8fa;padding:20px 24px;margin-bottom:18px;">
-      <div style="color:#0969da;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;">Workflow · AI-Assisted Discovery</div>
-      <h1 style="margin:4px 0 6px;font-size:28px;font-weight:600;color:#1f2328;">Google AI POC Finder</h1>
-      <p style="margin:0;color:#656d76;font-size:14px;">Runs your Google queries, extracts candidates from AI answers, opens LinkedIn results to verify company, city, and role, and exports clean verified POCs.</p>
+    <div class="page-head">
+      <h1>Google AI POC Finder</h1>
+      <p>Runs your Google queries, extracts candidates from AI answers, verifies company, city, and role on LinkedIn, and exports clean POCs.</p>
     </div>
     """,
     unsafe_allow_html=True,
