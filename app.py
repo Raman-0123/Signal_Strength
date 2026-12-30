@@ -36,137 +36,102 @@ from speedy_scraper.ui import (
 )
 
 st.set_page_config(
-    page_title="Signal · Public Lead Finder",
+    page_title="Speedy Scraper · Public Lead Finder",
     page_icon="S",
     layout="wide",
-    initial_sidebar_state="collapsed",
+    initial_sidebar_state="expanded",
 )
 st.markdown(action_button_css(), unsafe_allow_html=True)
 st.markdown(
     """
     <style>
     :root {
-        --ink:#18211f;
-        --muted:#65706d;
-        --paper:#f4f1e8;
-        --card:#fffdf7;
-        --line:#d8d3c6;
-        --green:#087d62;
-        --green-soft:#dcebe4;
+        --ink:#1f2328;
+        --muted:#656d76;
+        --paper:#ffffff;
+        --card:#f6f8fa;
+        --line:#d0d7de;
+        --green:#1f883d;
+        --green-soft:#dafbe1;
+        --blue:#0969da;
+        --blue-soft:#ddf4ff;
     }
-    [data-testid="stAppViewContainer"] {
-        background:
-            linear-gradient(rgba(24,33,31,.028) 1px, transparent 1px),
-            linear-gradient(90deg, rgba(24,33,31,.028) 1px, transparent 1px),
-            var(--paper);
-        background-size:32px 32px;
-        color:var(--ink);
-    }
-    [data-testid="stHeader"] { background:rgba(244,241,232,.92); }
-    [data-testid="stMainBlockContainer"] { max-width:1180px; padding-top:2.2rem; }
-    h1,h2,h3 { color:var(--ink); font-family:"Avenir Next",Avenir,sans-serif; }
-    p,label,[data-testid="stCaptionContainer"] {
-        font-family:"Avenir Next",Avenir,sans-serif;
-    }
+    [data-testid="stAppViewContainer"] { background:var(--paper); color:var(--ink); }
+    [data-testid="stHeader"] { background:rgba(255,255,255,.94); border-bottom:1px solid #d8dee4; }
+    [data-testid="stMainBlockContainer"] { max-width:1200px; padding-top:1.6rem; }
     .signal-hero {
-        position:relative;
-        overflow:hidden;
-        border:1px solid var(--ink);
-        border-radius:2px;
+        border:1px solid var(--line);
+        border-radius:6px;
         background:var(--card);
-        padding:34px 38px 30px;
+        padding:24px 28px;
         margin-bottom:20px;
-        box-shadow:7px 7px 0 var(--ink);
-    }
-    .signal-hero:after {
-        content:"G";
-        position:absolute;
-        right:18px;
-        top:-34px;
-        color:rgba(8,125,98,.10);
-        font:800 150px/1 Georgia,serif;
     }
     .eyebrow,.micro {
-        color:var(--green);
-        font-size:11px;
-        font-weight:800;
-        letter-spacing:.14em;
+        color:var(--blue);
+        font-size:12px;
+        font-weight:600;
+        letter-spacing:.04em;
         text-transform:uppercase;
     }
     .signal-hero h1 {
-        max-width:760px;
-        margin:8px 0 6px;
-        font:700 clamp(35px,5vw,62px)/.98 Georgia,serif;
-        letter-spacing:-.045em;
+        max-width:780px;
+        margin:6px 0 4px;
+        font-size:clamp(26px,3.2vw,34px);
+        line-height:1.2;
+        font-weight:600;
+        letter-spacing:-.02em;
+        color:var(--ink);
     }
-    .signal-hero p { max-width:680px; color:var(--muted); margin:12px 0 0; }
-    [data-testid="stForm"] {
-        background:rgba(255,253,247,.94);
-        border:1px solid var(--line);
-        border-radius:2px;
-        padding:24px 26px 22px;
-    }
-    [data-baseweb="input"], [data-baseweb="textarea"], [data-baseweb="select"] {
-        background:#fff!important;
-        border-radius:2px!important;
-    }
+    .signal-hero p { max-width:720px; color:var(--muted); margin:8px 0 0; font-size:15px; }
     .google-note {
         display:flex;
         gap:12px;
         align-items:flex-start;
-        background:var(--green-soft);
-        border-left:4px solid var(--green);
-        padding:14px 16px;
+        background:var(--blue-soft);
+        border:1px solid #54aeff66;
+        border-left:3px solid var(--blue);
+        border-radius:6px;
+        padding:12px 16px;
         margin:2px 0 18px;
         font-size:14px;
+        color:var(--ink);
     }
-    .dedupe-note {
-        color:var(--muted);
-        font-size:13px;
-        margin:-2px 0 8px;
-    }
+    .dedupe-note { color:var(--muted); font-size:13px; margin:-2px 0 8px; }
     .status-card {
         display:flex;
         justify-content:space-between;
         gap:24px;
         align-items:center;
-        background:var(--ink);
-        color:#fff;
-        padding:18px 22px;
-        border-radius:2px;
+        background:var(--card);
+        border:1px solid var(--line);
+        color:var(--ink);
+        padding:14px 18px;
+        border-radius:6px;
         margin:12px 0 14px;
     }
-    .status-card strong { font-size:18px; }
-    .status-card small { color:#bdc8c4; }
+    .status-card strong { font-size:15px; font-weight:600; }
+    .status-card small { color:var(--muted); }
     .status-dot {
         display:inline-block;
         width:9px;
         height:9px;
-        margin-right:9px;
+        margin-right:8px;
         border-radius:50%;
-        background:#67ddb8;
-        box-shadow:0 0 0 5px rgba(103,221,184,.12);
+        background:var(--green);
+        box-shadow:0 0 0 3px var(--green-soft);
     }
-    .status-dot.idle { background:#d9a740; box-shadow:none; }
-    [data-testid="stMetric"] {
-        background:rgba(255,253,247,.88);
-        border-top:3px solid var(--ink);
-        padding:14px 16px;
-    }
-    [data-testid="stMetricValue"] { font-family:Georgia,serif; }
+    .status-dot.idle { background:#9a6700; box-shadow:none; }
     .section-head {
         display:flex;
         justify-content:space-between;
-        align-items:end;
-        border-bottom:1px solid var(--ink);
-        margin:30px 0 14px;
+        align-items:center;
+        border-bottom:1px solid var(--line);
+        margin:24px 0 14px;
         padding-bottom:8px;
     }
-    .section-head h2 { margin:0; font:700 25px/1 Georgia,serif; }
-    .stAlert { border-radius:2px; }
-    footer { visibility:hidden; }
+    .section-head h2 { margin:0; font-size:20px; font-weight:600; color:var(--ink); }
     @media (max-width:700px) {
-        .signal-hero { padding:26px 22px; box-shadow:4px 4px 0 var(--ink); }
+        .signal-hero { padding:18px 16px; }
         .status-card { align-items:flex-start; flex-direction:column; }
     }
     </style>

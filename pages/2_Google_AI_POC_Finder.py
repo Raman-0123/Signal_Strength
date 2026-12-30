@@ -41,11 +41,15 @@ st.set_page_config(page_title="Google AI POC Finder", layout="wide")
 st.markdown(action_button_css(), unsafe_allow_html=True)
 cloud_runtime = is_streamlit_cloud()
 
-st.title("Google AI POC Finder")
 st.markdown(
-    "Does what you do by hand: types **your query** into Google, reads the people in the AI answer, "
-    "opens each person's LinkedIn, and keeps only the ones LinkedIn confirms — right **company**, "
-    "**city** and **role**. Gives you **Name · Designation · Company · LinkedIn · Location · Email · Phone**."
+    """
+    <div style="border:1px solid #d0d7de;border-radius:6px;background:#f6f8fa;padding:20px 24px;margin-bottom:18px;">
+      <div style="color:#0969da;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;">Workflow · AI-Assisted Discovery</div>
+      <h1 style="margin:4px 0 6px;font-size:28px;font-weight:600;color:#1f2328;">Google AI POC Finder</h1>
+      <p style="margin:0;color:#656d76;font-size:14px;">Runs your Google queries, extracts candidates from AI answers, opens LinkedIn results to verify company, city, and role, and exports clean verified POCs.</p>
+    </div>
+    """,
+    unsafe_allow_html=True,
 )
 
 

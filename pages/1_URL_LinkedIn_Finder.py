@@ -39,11 +39,15 @@ st.markdown(action_button_css(), unsafe_allow_html=True)
 # ─────────────────────────────────────────────────────────────────────────────
 # Hero
 # ─────────────────────────────────────────────────────────────────────────────
-st.title("URL People LinkedIn Finder")
 st.markdown(
-    "Paste one or more public conference, speaker, or team pages (one URL per line). "
-    "The worker extracts every person listed, then finds their LinkedIn profile "
-    "through public search — no LinkedIn login, no API keys."
+    """
+    <div style="border:1px solid #d0d7de;border-radius:6px;background:#f6f8fa;padding:20px 24px;margin-bottom:18px;">
+      <div style="color:#0969da;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;">Workflow · Directory Extraction</div>
+      <h1 style="margin:4px 0 6px;font-size:28px;font-weight:600;color:#1f2328;">URL People LinkedIn Finder</h1>
+      <p style="margin:0;color:#656d76;font-size:14px;">Paste one or more public conference, speaker, or team pages (one URL per line). The worker extracts every person listed and finds their verified LinkedIn profile via public search.</p>
+    </div>
+    """,
+    unsafe_allow_html=True,
 )
 
 # ─────────────────────────────────────────────────────────────────────────────

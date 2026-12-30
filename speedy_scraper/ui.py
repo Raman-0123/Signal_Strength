@@ -11,42 +11,100 @@ import streamlit as st
 
 
 def action_button_css() -> str:
-    """Shared semantic action colors for all worker controls."""
+    """Shared GitHub-inspired design tokens and semantic action styles."""
     return """
     <style>
     :root {
-        --action-run:#087d62;
-        --action-run-hover:#06634f;
-        --action-stop:#c43d2b;
-        --action-stop-hover:#a93123;
-        --action-resume:#1769aa;
-        --action-resume-hover:#125582;
-        --action-refresh:#52646b;
-        --action-refresh-hover:#3d4e54;
+        --gh-bg:#ffffff;
+        --gh-surface:#f6f8fa;
+        --gh-border:#d0d7de;
+        --gh-border-muted:#d8dee4;
+        --gh-ink:#1f2328;
+        --gh-muted:#656d76;
+        --gh-accent:#0969da;
+        --gh-accent-soft:#ddf4ff;
+        --action-run:#1f883d;
+        --action-run-hover:#1a7f37;
+        --action-stop:#cf222e;
+        --action-stop-hover:#a40e26;
+        --action-resume:#0969da;
+        --action-resume-hover:#0550ae;
+        --action-refresh:#57606a;
+        --action-refresh-hover:#424a53;
         --action-text:#ffffff;
-        --action-focus:#f3b63f;
+        --action-focus:#0969da;
+    }
+    html, body, [class*="css"] {
+        font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif!important;
+    }
+    [data-testid="stSidebar"] {
+        background:var(--gh-surface)!important;
+        border-right:1px solid var(--gh-border)!important;
     }
     [data-testid="stButton"] button,
     [data-testid="stFormSubmitButton"] button,
     [data-testid="stDownloadButton"] button {
-        border:1px solid transparent!important;
-        border-radius:10px!important;
-        font-weight:700!important;
-        min-height:2.6rem!important;
-        transition:background .16s ease, box-shadow .16s ease, transform .16s ease!important;
+        border:1px solid rgba(31,35,40,.15)!important;
+        border-radius:6px!important;
+        font-weight:600!important;
+        font-size:14px!important;
+        min-height:2.4rem!important;
+        box-shadow:0 1px 0 rgba(31,35,40,.04)!important;
+        transition:background .12s ease, border-color .12s ease, box-shadow .12s ease!important;
     }
     [data-testid="stButton"] button:hover,
     [data-testid="stFormSubmitButton"] button:hover,
     [data-testid="stDownloadButton"] button:hover {
-        transform:translateY(-1px);
-        box-shadow:0 6px 16px rgba(24,49,44,.16)!important;
+        box-shadow:0 1px 3px rgba(31,35,40,.12)!important;
     }
     [data-testid="stButton"] button:focus-visible,
     [data-testid="stFormSubmitButton"] button:focus-visible,
     [data-testid="stDownloadButton"] button:focus-visible {
-        outline:3px solid var(--action-focus)!important;
+        outline:2px solid var(--action-focus)!important;
         outline-offset:2px!important;
     }
+    [data-testid="stForm"] {
+        background:var(--gh-bg)!important;
+        border:1px solid var(--gh-border)!important;
+        border-radius:6px!important;
+        padding:20px 22px!important;
+    }
+    [data-testid="stMetric"] {
+        background:var(--gh-surface)!important;
+        border:1px solid var(--gh-border)!important;
+        border-radius:6px!important;
+        padding:12px 16px!important;
+    }
+    [data-testid="stMetricLabel"] {
+        color:var(--gh-muted)!important;
+        font-size:12px!important;
+        font-weight:600!important;
+    }
+    [data-testid="stMetricValue"] {
+        color:var(--gh-ink)!important;
+        font-size:24px!important;
+        font-weight:600!important;
+    }
+    [data-baseweb="input"], [data-baseweb="textarea"], [data-baseweb="select"] {
+        border-radius:6px!important;
+    }
+    .stAlert {
+        border-radius:6px!important;
+    }
+    .stTabs [data-baseweb="tab-list"] {
+        gap:4px;
+        border-bottom:1px solid var(--gh-border);
+    }
+    .stTabs [data-baseweb="tab"] {
+        font-weight:500;
+        padding:8px 14px;
+        border-radius:6px 6px 0 0;
+    }
+    .stTabs [aria-selected="true"] {
+        color:var(--gh-ink)!important;
+        font-weight:600!important;
+    }
+    footer { visibility:hidden; }
     .st-key-lead-run-action button,
     .st-key-url-run-action button,
     .st-key-company-run-action button {
@@ -116,17 +174,17 @@ def action_button_css() -> str:
     .st-key-company-confirm-clear-action button,
     .st-key-lead-clear-jobs-action button,
     .st-key-lead-confirm-clear-action button {
-        background:#b7791f!important;
+        background:#9a6700!important;
         color:var(--action-text)!important;
     }
     .st-key-company-clear-jobs-action button:hover,
     .st-key-company-confirm-clear-action button:hover,
     .st-key-lead-clear-jobs-action button:hover,
     .st-key-lead-confirm-clear-action button:hover {
-        background:#8f5d18!important;
+        background:#7d5400!important;
     }
     button:disabled {
-        opacity:.48!important;
+        opacity:.5!important;
         transform:none!important;
         box-shadow:none!important;
     }

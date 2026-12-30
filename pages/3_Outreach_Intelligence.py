@@ -17,12 +17,6 @@ from speedy_scraper.background_jobs import (
     update_status,
     write_json,
 )
-from speedy_scraper.campaign_db import session_scope
-from speedy_scraper.email_campaigns import (
-    campaign_history_frame,
-    candidates_from_frame,
-    create_campaign,
-)
 from speedy_scraper.outreach_intelligence import (
     CANONICAL_FIELDS,
     FIELD_LABELS,
@@ -46,120 +40,99 @@ from speedy_scraper.outreach_job import load_outreach_checkpoint
 from speedy_scraper.ui import action_button_css
 
 st.set_page_config(
-    page_title="Outreach Intelligence · Signal",
+    page_title="Outreach Intelligence · Speedy Scraper",
     page_icon="◎",
     layout="wide",
-    initial_sidebar_state="collapsed",
+    initial_sidebar_state="expanded",
 )
 st.markdown(action_button_css(), unsafe_allow_html=True)
 st.markdown(
     """
     <style>
     :root {
-        --oi-ink:#18211f;
-        --oi-muted:#65706d;
-        --oi-paper:#f4f1e8;
-        --oi-card:#fffdf7;
-        --oi-line:#d8d3c6;
-        --oi-green:#087d62;
-        --oi-gold:#d9a740;
-        --oi-red:#b64838;
+        --oi-ink:#1f2328;
+        --oi-muted:#656d76;
+        --oi-paper:#ffffff;
+        --oi-card:#f6f8fa;
+        --oi-line:#d0d7de;
+        --oi-green:#1f883d;
+        --oi-blue:#0969da;
+        --oi-blue-soft:#ddf4ff;
+        --oi-red:#cf222e;
     }
-    [data-testid="stAppViewContainer"] {
-        background:
-            linear-gradient(rgba(24,33,31,.028) 1px, transparent 1px),
-            linear-gradient(90deg, rgba(24,33,31,.028) 1px, transparent 1px),
-            var(--oi-paper);
-        background-size:32px 32px;
-        color:var(--oi-ink);
-    }
-    [data-testid="stHeader"] { background:rgba(244,241,232,.92); }
-    [data-testid="stMainBlockContainer"] { max-width:1240px; padding-top:2.2rem; }
-    h1,h2,h3 { color:var(--oi-ink); font-family:"Avenir Next",Avenir,sans-serif; }
-    p,label,[data-testid="stCaptionContainer"] { font-family:"Avenir Next",Avenir,sans-serif; }
+    [data-testid="stAppViewContainer"] { background:var(--oi-paper); color:var(--oi-ink); }
+    [data-testid="stHeader"] { background:rgba(255,255,255,.94); border-bottom:1px solid #d8dee4; }
+    [data-testid="stMainBlockContainer"] { max-width:1240px; padding-top:1.6rem; }
     .oi-hero {
-        position:relative;
-        overflow:hidden;
-        border:1px solid var(--oi-ink);
-        border-radius:2px;
+        border:1px solid var(--oi-line);
+        border-radius:6px;
         background:var(--oi-card);
-        padding:34px 38px 30px;
-        margin-bottom:22px;
-        box-shadow:7px 7px 0 var(--oi-ink);
-    }
-    .oi-hero:after {
-        content:"≠";
-        position:absolute;
-        right:24px;
-        top:-35px;
-        color:rgba(8,125,98,.11);
-        font:800 170px/1 Georgia,serif;
+        padding:24px 28px;
+        margin-bottom:20px;
     }
     .oi-eyebrow,.oi-micro {
-        color:var(--oi-green);
-        font-size:11px;
-        font-weight:800;
-        letter-spacing:.14em;
+        color:var(--oi-blue);
+        font-size:12px;
+        font-weight:600;
+        letter-spacing:.04em;
         text-transform:uppercase;
     }
     .oi-hero h1 {
         max-width:800px;
-        margin:8px 0 6px;
-        font:700 clamp(35px,5vw,60px)/.98 Georgia,serif;
-        letter-spacing:-.045em;
+        margin:6px 0 4px;
+        font-size:clamp(26px,3.2vw,34px);
+        line-height:1.2;
+        font-weight:600;
+        letter-spacing:-.02em;
+        color:var(--oi-ink);
     }
-    .oi-hero p { max-width:760px; color:var(--oi-muted); margin:12px 0 0; }
+    .oi-hero p { max-width:760px; color:var(--oi-muted); margin:8px 0 0; font-size:15px; }
     .oi-stages {
         display:grid;
         grid-template-columns:repeat(4,1fr);
         border:1px solid var(--oi-line);
-        background:rgba(255,253,247,.72);
-        margin:22px 0;
+        border-radius:6px;
+        background:var(--oi-card);
+        margin:18px 0;
+        overflow:hidden;
     }
-    .oi-stage { padding:14px 16px; border-right:1px solid var(--oi-line); }
+    .oi-stage { padding:12px 16px; border-right:1px solid var(--oi-line); }
     .oi-stage:last-child { border-right:0; }
-    .oi-stage b { display:block; font:700 17px Georgia,serif; }
-    .oi-stage span { color:var(--oi-green); font-size:10px; letter-spacing:.12em; }
+    .oi-stage b { display:block; font-size:15px; font-weight:600; color:var(--oi-ink); }
+    .oi-stage span { color:var(--oi-muted); font-size:11px; font-weight:600; letter-spacing:.04em; }
     .oi-section {
         display:flex;
         justify-content:space-between;
-        align-items:end;
-        border-bottom:1px solid var(--oi-ink);
-        margin:30px 0 14px;
+        align-items:center;
+        border-bottom:1px solid var(--oi-line);
+        margin:24px 0 14px;
         padding-bottom:8px;
     }
-    .oi-section h2 { margin:0; font:700 25px/1 Georgia,serif; }
+    .oi-section h2 { margin:0; font-size:20px; font-weight:600; color:var(--oi-ink); }
     .oi-note {
-        background:#dcebe4;
-        border-left:4px solid var(--oi-green);
-        padding:13px 15px;
+        background:var(--oi-blue-soft);
+        border:1px solid #54aeff66;
+        border-left:3px solid var(--oi-blue);
+        border-radius:6px;
+        padding:12px 15px;
         margin-bottom:16px;
         color:var(--oi-ink);
+        font-size:14px;
     }
     .oi-status {
         display:flex;
         justify-content:space-between;
         gap:22px;
-        background:var(--oi-ink);
-        color:#fff;
-        padding:18px 22px;
+        background:var(--oi-card);
+        border:1px solid var(--oi-line);
+        border-radius:6px;
+        color:var(--oi-ink);
+        padding:14px 18px;
         margin:12px 0 16px;
     }
-    .oi-status small { color:#bdc8c4; }
-    [data-testid="stMetric"] {
-        background:rgba(255,253,247,.9);
-        border-top:3px solid var(--oi-ink);
-        padding:12px 14px;
-    }
-    [data-testid="stMetricValue"] { font-family:Georgia,serif; }
-    [data-baseweb="input"], [data-baseweb="textarea"], [data-baseweb="select"] {
-        background:#fff!important;
-        border-radius:2px!important;
-    }
-    .stAlert { border-radius:2px; }
-    footer { visibility:hidden; }
+    .oi-status small { color:var(--oi-muted); }
     @media (max-width:760px) {
-        .oi-hero { padding:25px 21px; box-shadow:4px 4px 0 var(--oi-ink); }
+        .oi-hero { padding:18px 16px; }
         .oi-stages { grid-template-columns:1fr 1fr; }
         .oi-stage:nth-child(2) { border-right:0; }
         .oi-stage:nth-child(-n+2) { border-bottom:1px solid var(--oi-line); }
@@ -405,28 +378,6 @@ previous_sources = [
     _uploaded_source(uploaded, SourceRole.PREVIOUS) for uploaded in previous_uploads or []
 ]
 previous_sources.extend(st.session_state.oi_google_sources)
-try:
-    with session_scope() as campaign_session:
-        stored_campaign_history = campaign_history_frame(campaign_session)
-except Exception:
-    stored_campaign_history = pd.DataFrame()
-include_campaign_history = st.checkbox(
-    "Include sent campaign history in duplicate checking",
-    value=False,
-    disabled=stored_campaign_history.empty,
-    help=(
-        "Uses sent, replied, bounced, and unsubscribed campaign recipients as another "
-        "previous-outreach source."
-    ),
-)
-if include_campaign_history:
-    previous_sources.append(
-        _sheet_source(
-            "Campaign_Outreach_History.csv",
-            stored_campaign_history.to_csv(index=False).encode("utf-8-sig"),
-            "campaign_database",
-        )
-    )
 
 default_region = st.text_input(
     "Default phone country",
@@ -449,12 +400,7 @@ if primary_source:
         except Exception as exc:
             st.error(f"Could not read primary source: {exc}")
 for source in previous_sources:
-    if source["origin"] == "upload":
-        origin = "Previous file"
-    elif source["origin"] == "campaign_database":
-        origin = "Campaign history"
-    else:
-        origin = "Google Sheet"
+    origin = "Previous file" if source["origin"] == "upload" else "Google Sheet"
     with st.expander(f"{origin} · {source['source_name']}", expanded=False):
         try:
             mapped_previous.append(_mapping_editor(source, default_region))
@@ -680,44 +626,6 @@ def _result_monitor() -> None:
     with fresh_tab:
         fresh = _filter_frame(frames["fresh"], search, decisions)
         st.dataframe(fresh, width="stretch", hide_index=True)
-        if not fresh.empty and st.button(
-            "Create email campaign from these safe leads",
-            type="primary",
-            width="stretch",
-            key=f"oi_create_campaign_{job_dir.name}",
-        ):
-            try:
-                candidates, rejected = candidates_from_frame(
-                    fresh,
-                    {
-                        "record_id": "Primary Record ID",
-                        "full_name": "Name",
-                        "email": "Email",
-                        "company": "Company",
-                        "designation": "Designation",
-                        "linkedin_url": "LinkedIn URL",
-                        "decision": "Final Decision",
-                    },
-                )
-                if not candidates:
-                    raise ValueError(
-                        "No safe row has a valid email address. Add emails before creating a campaign."
-                    )
-                with session_scope() as campaign_session:
-                    campaign, suppressed = create_campaign(
-                        campaign_session,
-                        name=f"Outreach · {job_dir.name}",
-                        candidates=candidates,
-                        source_reference=f"outreach_intelligence:{job_dir.name}",
-                    )
-                    campaign_id = campaign.id
-                st.session_state["email_campaign_id"] = campaign_id
-                skipped = len(rejected) + len(suppressed)
-                if skipped:
-                    st.warning(f"Campaign created; {skipped} invalid or suppressed rows were skipped.")
-                st.switch_page("pages/4_Email_Campaigns.py")
-            except Exception as exc:
-                st.error(str(exc))
         _download_csv("Download Fresh Outreach CSV", fresh, "Fresh_Outreach.csv")
     with common_tab:
         common = _filter_frame(frames["common"], search, decisions)
